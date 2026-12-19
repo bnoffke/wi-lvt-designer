@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>What drives the shift: land allocation · Split-rate property tax designer</title>
+  <meta name="description" content="How much of each property's value is land, and why that decides who pays more when property tax shifts toward land." />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="preconnect" href="https://storage.googleapis.com" crossorigin />
+  <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin />
+</head>
+<body>
+<main class="page">
+  <header class="brand card">
+    <div class="brand-row">
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+        <rect x="1" y="22" width="30" height="9" rx="2.5" fill="var(--zia)" />
+        <rect x="6" y="9" width="9" height="13" rx="1.5" fill="var(--lake-600)" opacity="0.55" />
+        <rect x="17" y="3" width="9" height="19" rx="1.5" fill="var(--lake-600)" opacity="0.3" />
+      </svg>
+      <div>
+        <h1>What drives the shift: land allocation</h1>
+        <p class="where" id="where">Wisconsin</p>
+      </div>
+    </div>
+    <nav class="pages" aria-label="Pages"><a href="./">Design a path</a><a href="land.html" aria-current="page">What drives the shift</a></nav>
+    <p class="lede">Every assessment splits a property's value into <strong>land</strong> and <strong>buildings</strong>.
+      When tax moves off buildings and onto land, while raising the same total, a property pays more if land is a bigger part of its value than it is for the city as a whole, and less if it's a smaller part.</p>
+    <dl class="levers">
+      <div><dt>Land share</dt><dd>Land value divided by total value (land plus buildings).</dd></div>
+      <div><dt>Land value alignment index (LVAI)</dt><dd>A property's land share divided by the citywide land share. Above 1, its bill rises as tax shifts to land. Below 1, it falls.</dd></div>
+    </dl>
+  </header>
+
+  <div class="status card" id="status" role="status" aria-live="polite"></div>
+
+  <div id="app" hidden>
+  <div class="tiles" id="land-tiles"></div>
+
+  <section class="card" aria-labelledby="h-hist">
+    <h2 id="h-hist">Land share of every taxable parcel</h2>
+    <p class="sub" id="hist-sub"></p>
+    <div class="legend-row" id="hist-legend"></div>
+    <div id="hist-all" class="plot"></div>
+  </section>
+
+  <section class="card" aria-labelledby="h-classes">
+    <h2 id="h-classes">By property class</h2>
+    <p class="sub">The same histogram for each class, on the same horizontal scale. Each panel has its own vertical scale, so compare shapes, not heights. The citywide line is the same in every panel.</p>
+    <div class="legend-row" id="mult-legend"></div>
+    <div class="multiples" id="hist-classes"></div>
+    <details><summary>Table</summary><div class="scroll" id="class-table"></div></details>
+  </section>
+
+  <section class="card map-card" aria-labelledby="h-lmap">
+    <div class="map-head">
+      <div>
+        <h2 id="h-lmap">Where land is most of the value</h2>
+        <p class="sub" id="lmap-sub"></p>
+      </div>
+      <div class="map-tools">
+        <div class="search" id="search"></div>
+        <select id="lfilter" aria-label="Property class shown on the map"></select>
+        <div class="seg" id="lmetric" role="group" aria-label="Map shows">
+          <button type="button" data-m="share">Land share</button><button type="button" data-m="lvai">LVAI</button>
+        </div>
+      </div>
+    </div>
+    <div class="map-wrap">
+      <div id="map" role="region" aria-label="Map of land share by property"></div>
+      <div class="legend card" id="legend"></div>
+      <div class="map-status" id="map-status" hidden></div>
+    </div>
+    <div class="picked" id="picked" hidden></div>
+  </section>
+
+  <details class="method card">
+    <summary><h2>How this works, and its limits</h2></summary>
+    <ul id="method"></ul>
+  </details>
+  </div>
+</main>
+<div id="tip" role="status" aria-live="polite" hidden></div>
+<script type="module" src="/src/land.ts"></script>
+</body>
+</html>

@@ -2,9 +2,44 @@
 Explore ratios and exemptions to design split rate property taxes in Wisconsin
 
 A static page (Vite + TypeScript, GitHub Pages) that shows how Madison property taxes change across
-every building:land ratio and per-parcel building exemption, lays out a 5, 10 or 15-year path to
-taxing land only, and maps the change property by property. Every number is computed in the browser,
-so any path or combination works. Nothing is precomputed.
+every building:land ratio and per-parcel building exemption, lets you build a path toward a land
+value tax one phase at a time, and maps the change property by property. Every number is computed in
+the browser, so any path or combination works. Nothing is precomputed.
+
+## Building a path
+
+Phase 0 is today. Double-click (or double-tap) the ratio × exemption grid to add the next phase at
+that point, and keep double-clicking to add more (up to 30). Drag a numbered dot to move it, select
+it and type an exact ratio (`∞` for land only) or exemption, or press Delete to remove it. **+ Add
+phase** extends the path one more step the way it was heading.
+
+The path lives in the URL hash, so the address bar is always a shareable link:
+
+    #lens=typ&pts=20000.60000_50000.40000_100000.0&ph=2&u=usd&sel=...
+
+`pts` lists the phases after today as `round(d × 100000).exemption`, where d = 1 − 1/ratio (0 is
+today's 1:1, 100000 is land only). `ph` is the selected phase. Links from the earlier year-based page
+(`h=…&pts=…`) still open, with their land-only end added back.
+
+The grid shades the change for the chosen lens. Its solid black line is where that lens pays the same
+as today, and dashed colored lines mark the same for the median-value home (residential parcels
+between the 45th and 55th percentile of total value), single-family, condos, apartments and
+commercial.
+
+The map shows % change, $ change, or **tax per sq ft of lot** (`u=lot`), the modeled bill in the
+selected phase divided by the site's lot area, on one scale for every phase. Weighting the tax
+toward land makes neighboring properties look more alike. A site's lot is the largest `lot_size` of
+its parcels, as in stmsn_dbt `fact_sites`: condo units carry 0 and the site parcel carries the lot.
+
+## What drives the shift (`land.html`)
+
+A second page explains the fundamentals. Its subject is **land share**: land value ÷ (land + improvement value).
+
+- **Histograms.** One for every taxable parcel, marking the median, the average and the citywide (value-weighted) share. Then small multiples for each class and for the median-value homes (45th–55th percentile). Bars are blue below the citywide share and orange above it.
+- **Map.** Sites are colored by land share, or by the **land value alignment index**: LVAI = land share ÷ citywide share. It uses a blue–orange diverging scale on log2, from ¼× to 4×.
+- **Why LVAI matters.** At land only with no exemption, a bill is multiplied by its LVAI. At any ratio without an exemption, LVAI above 1 means the bill rises.
+- **Class filter.** The map can show one class or the median band. Each site and area then counts only its parcels in that class; other sites are drawn faintly.
+- **URL state.** `#m=share|lvai&f=<class>&sel=<site>`.
 
 ## Data
 
@@ -21,6 +56,7 @@ The columns the model needs live on `fact_parcels` itself:
   (stmsn_dbt `macros/use_group.sql`)
 - `in_tax_roll`: the parcel matched the year's tax roll. The levy is `sum(net_taxes)` over these
   parcels, because unmatched parcels can repeat a stale parent bill.
+- `lot_size`: for the tax per sq ft of lot map. A site's lot is the largest value among its parcels.
 
 ## Develop
 
@@ -37,11 +73,11 @@ npm run build && npm run preview          # production build on :4174
 ### Layout
 
 ```
-src/model/    Agg (exact B(E) from sorted improvements), Model (rates, changes, presets), rollup to sites/areas
+src/model/    Agg (exact B(E) from sorted improvements), Model (rates, changes), rollup to sites/areas
 src/data/     manifest, web-asset reader (hyparquet), parcel loader, IndexedDB cache, EPSG:8193 projection
 src/map/      MapLibre map (lazy chunk), colors, basemap
-src/ui/       matrix, charts, tiles/tables/method, map card (legend, search, selected property)
-src/state.ts  page state and URL hash
+src/ui/       matrix (phase grid), charts, tiles/tables/method, map card (legend, search, selected property)
+src/state.ts  page state (phases) and URL hash
 src/wi_lvt_designer/  Python reference model (model.py) and loader (data.py)
 scripts/      dev-assets.py, model_fixtures.py (writes tests/fixtures/model.json), land_share_scatter.py
 qa/check.py   headless smoke, screenshots and perf budgets
@@ -51,7 +87,8 @@ qa/check.py   headless smoke, screenshots and perf budgets
 
 `src/wi_lvt_designer/model.py` is the reference implementation. `scripts/model_fixtures.py` runs it
 on a synthetic city and writes `tests/fixtures/model.json`, and `tests/model.test.ts` checks the
-TypeScript model against it: changes, rates, all three presets, and site roll-ups. Rerun the script
+TypeScript model against it: changes, rates, the three reference paths, and site roll-ups. (The page
+no longer offers preset paths; the model keeps them as a cross-check of the two implementations.) Rerun the script
 when `model.py` changes.
 
 ```sh
@@ -70,7 +107,7 @@ uv run python qa/check.py [--cold] [--url ...]
 The script times recalculation and map updates and writes screenshots and `qa/out/perf.json`.
 Measured headless (software GL) on Madison: page painted ~0.2 s warm / ~0.6 s cold. A new
 ratio/exemption takes ~16 ms to roll up and push to the map, and the map is idle again ~220 ms
-later. Most of that is MapLibre applying ~65k feature-states, at any zoom. While a path dot is being
+later. Most of that is MapLibre applying ~65k feature-states, at any zoom. While a phase dot is being
 dragged, the map waits and recolors once on release.
 
 ## Model

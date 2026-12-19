@@ -9,7 +9,7 @@ import { toLngLat } from './proj';
 
 export const PARCEL_COLUMNS = [
   'parcel_year', 'site_parcel_id', 'use_group', 'current_land_value', 'current_improvement_value',
-  'net_taxes', 'in_tax_roll', 'area_plan_name',
+  'net_taxes', 'in_tax_roll', 'area_plan_name', 'lot_size',
 ];
 
 export interface ParcelData {
@@ -25,12 +25,17 @@ export interface ParcelData {
   impr: Float64Array;
   siteIds: string[];
   site: Int32Array;
+  /**
+   * Lot area of each site, sq ft: the largest lot_size of any of its parcels, taxed
+   * or not, as in stmsn_dbt fact_sites (condo units carry 0 and the site parcel the lot).
+   */
+  siteLot: Float64Array;
   areaNames: string[];
   /** -1 when the parcel has no area plan. */
   area: Int32Array;
 }
 
-const CACHE_VERSION = 'v1';
+const CACHE_VERSION = 'v2';
 
 export async function loadParcels(m: Manifest): Promise<ParcelData> {
   const a = asset(m, 'fact_parcels');
@@ -58,6 +63,7 @@ export function parcelsFromColumns(n: number, col: (name: string) => ArrayLike<u
   const sites = strs(col('site_parcel_id'), n);
   const areas = strs(col('area_plan_name'), n);
   const years = f64(col('parcel_year'), n);
+  const lot = f64(col('lot_size'), n);
 
   let levy = 0;
   const keep: number[] = [];
@@ -76,7 +82,7 @@ export function parcelsFromColumns(n: number, col: (name: string) => ArrayLike<u
     group: new Uint8Array(keep.length),
     land: new Float64Array(keep.length),
     impr: new Float64Array(keep.length),
-    siteIds: [], site: new Int32Array(keep.length),
+    siteIds: [], site: new Int32Array(keep.length), siteLot: new Float64Array(0),
     areaNames: [], area: new Int32Array(keep.length),
   };
   keep.forEach((i, k) => {
@@ -95,6 +101,28 @@ export function parcelsFromColumns(n: number, col: (name: string) => ArrayLike<u
       out.area[k] = ai;
     }
   });
+  out.siteLot = new Float64Array(out.siteIds.length);
+  for (let i = 0; i < n; i++) {
+    const si = siteIdx.get(sites[i] ?? `parcel-${i}`), v = lot[i]!;
+    if (si !== undefined && Number.isFinite(v) && v > out.siteLot[si]!) out.siteLot[si] = v;
+  }
+  return out;
+}
+
+/**
+ * Each site's group: the most common among its taxed parcels, as fact_sites'
+ * mode(use_group) (a condo building with a garage parcel is Condo). Ties go to
+ * the group listed first.
+ */
+export function siteGroups(data: ParcelData): Int16Array {
+  const nG = data.labels.length, counts = new Int32Array(data.siteIds.length * nG);
+  for (let k = 0; k < data.site.length; k++) counts[data.site[k]! * nG + data.group[k]!]!++;
+  const out = new Int16Array(data.siteIds.length);
+  for (let i = 0; i < data.siteIds.length; i++) {
+    let best = 0;
+    for (let g = 1; g < nG; g++) if (counts[i * nG + g]! > counts[i * nG + best]!) best = g;
+    out[i] = best;
+  }
   return out;
 }
 

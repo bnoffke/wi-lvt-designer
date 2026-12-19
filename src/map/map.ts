@@ -10,7 +10,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import { Protocol } from 'pmtiles';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import basemap from './basemap.json';
-import { MAP_COLORS, divergingStops } from './colors';
+import { MAP_COLORS } from './colors';
 
 export const CENTER: [number, number] = [-89.4012, 43.0731];
 export const BOUNDS: [[number, number], [number, number]] = [[-89.95, 42.85], [-88.95, 43.3]];
@@ -19,7 +19,6 @@ const FADE_START = 12;
 const FADE_END = 12.7;
 const DATA_BEFORE: string = (basemap as { metadata: { data_before: string } }).metadata.data_before;
 
-export type ValueKey = 'c' | 'u';
 
 export interface AreaShape {
   name: string;
@@ -34,9 +33,10 @@ export interface MapHooks {
 }
 
 export interface MapView {
-  /** Push per-key values (c: fractional change, u: dollar change); NaN clears. */
-  setStates(source: 'sites' | 'areas', ids: string[], c: Float64Array, u: Float64Array): void;
-  paint(key: ValueKey, max: number): void;
+  /** Push named per-feature values (one array per name, aligned with ids); NaN clears a value. */
+  setStates(source: 'sites' | 'areas', ids: string[], values: Record<string, ArrayLike<number>>): void;
+  /** Color by one value, interpolating between [value, color] stops; features without it get `none`. */
+  paint(key: string, stops: Array<[number, string]>, none?: string): void;
   select(siteId: string | null, lngLat?: [number, number] | null): void;
   /** Resolves on the next idle (tiles loaded and drawn). */
   idle(): Promise<void>;
@@ -134,19 +134,20 @@ export async function createMapView(container: HTMLElement, sitesUrl: string, ar
 
   let selected: string | null = null;
   return {
-    setStates(source, ids, c, u) {
+    setStates(source, ids, values) {
       const ref = source === 'sites' ? { source, sourceLayer: 'sites', id: '' } : { source, id: '' };
+      const keys = Object.keys(values), st: Record<string, number | null> = {};
       for (let i = 0; i < ids.length; i++) {
         ref.id = ids[i]!;
-        const cv = c[i]!;
-        map.setFeatureState(ref, Number.isFinite(cv) ? { c: cv, u: u[i]! } : { c: null, u: null });
+        for (const k of keys) { const v = values[k]![i]!; st[k] = Number.isFinite(v) ? v : null; }
+        map.setFeatureState(ref, st);
       }
     },
-    paint(key, max) {
+    paint(key, stops, none = MAP_COLORS.none) {
       const value = ['feature-state', key] as unknown as ExpressionSpecification;
       const color = [
-        'case', ['!=', ['typeof', value], 'number'], MAP_COLORS.none,
-        ['interpolate', ['linear'], value, ...divergingStops(max).flat()],
+        'case', ['!=', ['typeof', value], 'number'], none,
+        ['interpolate', ['linear'], value, ...stops.flat()],
       ] as unknown as ExpressionSpecification;
       map.setPaintProperty('sites-fill', 'fill-color', color);
       map.setPaintProperty('areas-fill', 'fill-color', color);

@@ -1,8 +1,10 @@
 // Ratio × exemption matrix: a canvas heatmap of the lens's change, labelled
-// contours, and the yearly path as draggable dots.
-import { E_MAX } from '../model/model';
-import { MAXABS, type Ctx, type Lens } from '../state';
-import { $, css, hex, sv, table, el } from './dom';
+// contours, each class's no-change line, and the phases as draggable dots.
+// Double-clicking the grid adds the next phase.
+import type { Agg } from '../model/agg';
+import { E_MAX, type Path } from '../model/model';
+import { MAXABS, phaseName, type Ctx, type Lens } from '../state';
+import { $, css, el, hex, sv, table } from './dom';
 import { exText, pct, ratioText } from './format';
 import { hideTip, showTip, type TipRow } from './tip';
 
@@ -34,10 +36,15 @@ function heatmap(ctx: Ctx, lens: Lens): HTMLCanvasElement {
 
 type Pt = [number, number];
 
-/** Marching squares on [0,1]²; returns segments. */
-function contour(ctx: Ctx, lens: Lens, level: number): Array<[Pt, Pt]> {
-  const N = 80, M = 40, segs: Array<[Pt, Pt]> = [];
-  const f = (i: number, j: number) => ctx.model.change(lens.agg, i / N, (j / M) * E_MAX) - level;
+type Seg = [Pt, Pt];
+const contours = new Map<string, Seg[]>();
+
+/** Marching squares on [0,1]²; returns segments. Cached: the model never changes. */
+function contour(ctx: Ctx, k: string, agg: Agg, level: number): Seg[] {
+  const ck = `${k}|${level}`, hit = contours.get(ck);
+  if (hit) return hit;
+  const N = 80, M = 40, segs: Seg[] = [];
+  const f = (i: number, j: number) => ctx.model.change(agg, i / N, (j / M) * E_MAX) - level;
   let prev = Array.from({ length: M + 1 }, (_, j) => f(0, j));
   for (let i = 0; i < N; i++) {
     const cur = Array.from({ length: M + 1 }, (_, j) => f(i + 1, j));
@@ -54,7 +61,23 @@ function contour(ctx: Ctx, lens: Lens, level: number): Array<[Pt, Pt]> {
     }
     prev = cur;
   }
+  contours.set(ck, segs);
   return segs;
+}
+
+/** The median-value home and the headline classes each get a no-change line (except the lens itself). */
+function zeroLines(ctx: Ctx): Array<{ key: string; name: string; agg: Agg; color: string }> {
+  const out = ctx.model.homes.n ? [{ key: 'typ', name: 'Median-value home', agg: ctx.model.typical, color: '--ink-2' }] : [];
+  for (const g of ctx.groups) if (g.style.tile) out.push({ key: g.key, name: g.name, agg: g.agg, color: g.style.color });
+  return out.filter((z) => z.key !== ctx.S.lens);
+}
+
+/** Where the Add phase button puts the next phase: one more step the way the path was heading. */
+export function suggestNext(path: Path): [number, number] {
+  const a = path[path.length - 1]!, b = path[path.length - 2];
+  const [dd, de] = b ? [a[0] - b[0], a[1] - b[1]] : [0.25, 0];
+  const step: [number, number] = Math.abs(dd) + Math.abs(de) / E_MAX < 0.02 ? [0.1, 0] : [dd, de];
+  return [Math.min(Math.max(a[0] + step[0], 0), 1), Math.min(Math.max(a[1] + step[1], 0), E_MAX)];
 }
 
 let geo: { inv(cx: number, cy: number): Pt } | null = null;
@@ -62,13 +85,14 @@ let drag: { i: number; id: number } | null = null;
 
 export const isDragging = () => drag !== null;
 
-function pointTip(ctx: Ctx, x: number, y: number, [d, e]: Pt, pre = '') {
+function pointTip(ctx: Ctx, x: number, y: number, [d, e]: Pt, pre = '', hint = '') {
   const lens = ctx.lenses.find((l) => l.key === ctx.S.lens)!;
   const rows: TipRow[] = [[pct(ctx.model.change(lens.agg, d, e), 1), lens.name]];
   for (const k of ['typ', 'apt', 'com']) {
     const l = ctx.lenses.find((x) => x.key === k);
     if (l && k !== ctx.S.lens) rows.push([pct(ctx.model.change(l.agg, d, e), 1), l.name.replace(/^All /, '')]);
   }
+  if (hint) rows.push(['', hint]);
   showTip(x, y, `${pre}${ratioText(d)}, ${exText(e)} exemption`, rows);
 }
 
@@ -79,8 +103,10 @@ export function drawMatrix(ctx: Ctx): void {
   const X = (d: number) => m.l + d * w, Y = (e: number) => m.t + h - (e / E_MAX) * h;
   geo = {
     inv: (cx, cy) => {
-      const r = host.getBoundingClientRect();
-      return [(cx - r.left - m.l) / w, ((m.t + h - (cy - r.top)) / h) * E_MAX];
+      const r = host.getBoundingClientRect(), px = cx - r.left - m.l, py = m.t + h - (cy - r.top);
+      const d = px > w - 8 ? 1 : px < 8 ? 0 : px / w;
+      const e = py < 8 ? 0 : py > h - 8 ? E_MAX : Math.round((py / h) * E_MAX / 1000) * 1000;
+      return [d, e];
     },
   };
   const lens = ctx.lenses.find((l) => l.key === S.lens)!;
@@ -89,15 +115,18 @@ export function drawMatrix(ctx: Ctx): void {
   const src = heatmap(ctx, lens);
   cv.width = src.width; cv.height = src.height;
   cv.getContext('2d')!.drawImage(src, 0, 0);
-  const s = sv('svg', { width: W, height: m.t + h + m.b, style: 'position:relative', role: 'group', 'aria-label': 'Matrix of ratio and exemption with the yearly path' });
-  const hit = sv('rect', { x: m.l, y: m.t, width: w, height: h, fill: 'transparent' });
+  const s = sv('svg', { width: W, height: m.t + h + m.b, style: 'position:relative', role: 'group', 'aria-label': 'Matrix of ratio and exemption with the phases of your path' });
+  const hit = sv('rect', { x: m.l, y: m.t, width: w, height: h, fill: 'transparent', class: 'grid-hit' });
   s.append(hit);
 
   // contours, labelled where they meet the plot interior
   const placed: Pt[] = [];
+  /** Label boxes in pixels, so labels never overlap. */
+  const boxes: Array<[number, number, number, number]> = [];
+  const free = (x: number, y: number, bw: number) => boxes.every(([a, b, c, d]) => x + bw < a || x > c || y + 16 < b || y > d);
   const ink = css('--ink'), surface = css('--surface');
   for (const lv of [0, -0.4, -0.3, -0.2, -0.1, 0.1, 0.2, 0.3, 0.4]) {
-    const segs = contour(ctx, lens, lv);
+    const segs = contour(ctx, lens.key, lens.agg, lv);
     if (!segs.length) continue;
     s.append(sv('path', {
       d: segs.map(([a, b]) => `M${X(a[0])},${Y(a[1] * E_MAX)}L${X(b[0])},${Y(b[1] * E_MAX)}`).join(''),
@@ -108,12 +137,42 @@ export function drawMatrix(ctx: Ctx): void {
       .find((p) => placed.every((o) => Math.hypot((o[0] - p[0]) * w, (o[1] - p[1]) * h) > 40));
     if (cand) {
       placed.push(cand);
+      const bw = (lv === 0 ? 9 : 4) * 7.5;
+      boxes.push([X(cand[0]) - bw / 2 - 4, Y(cand[1] * E_MAX) - 10, X(cand[0]) + bw / 2 + 4, Y(cand[1] * E_MAX) + 8]);
       s.append(sv('text', {
         class: lv === 0 ? 'strong' : '', x: X(cand[0]), y: Y(cand[1] * E_MAX) + 4, 'text-anchor': 'middle',
         style: 'fill:var(--ink);paint-order:stroke;stroke:var(--surface);stroke-width:3px;stroke-opacity:.65;pointer-events:none',
       }, lv === 0 ? 'no change' : pct(lv)));
     }
   }
+
+  // each class's no-change line
+  const zl: HTMLElement[] = [];
+  for (const g of zeroLines(ctx)) {
+    // Every class is at zero at today's corner; a line that only touches it isn't one.
+    const near0 = (p: Pt) => p[0] < 0.03 && p[1] < 0.05;
+    const segs = contour(ctx, g.key, g.agg, 0).filter(([a, b]) => !(near0(a) && near0(b))), color = css(g.color);
+    const always = segs.length ? '' : ctx.model.change(g.agg, 0.5, E_MAX / 2) < 0 ? 'less' : 'more';
+    zl.push(el('span', {}, el('i', { class: 'key line', style: `width:18px;background:repeating-linear-gradient(90deg,var(${g.color}) 0 6px,transparent 6px 9px)` }), always ? `${g.name}: pay ${always} everywhere on the grid` : `${g.name}: no change`));
+    if (!segs.length) continue;
+    const d = segs.map(([a, b]) => `M${X(a[0])},${Y(a[1] * E_MAX)}L${X(b[0])},${Y(b[1] * E_MAX)}`).join('');
+    s.append(
+      sv('path', { d, fill: 'none', stroke: surface, 'stroke-width': 4.5, opacity: 0.7, 'pointer-events': 'none' }),
+      sv('path', { d, fill: 'none', stroke: color, 'stroke-width': 2.5, 'stroke-dasharray': '7 4', 'pointer-events': 'none' }),
+    );
+    const bw = g.name.length * 7.5 + 6;
+    const cand = segs.map((q) => q[0]).filter((p) => p[0] > 0.04 && X(p[0]) + bw < m.l + w - 4 && p[1] > 0.06 && p[1] < 0.95)
+      .sort((a, b) => b[1] - a[1])
+      .find((p) => free(X(p[0]) + 6, Y(p[1] * E_MAX) - 18, bw));
+    if (cand) {
+      boxes.push([X(cand[0]) + 6, Y(cand[1] * E_MAX) - 18, X(cand[0]) + 6 + bw, Y(cand[1] * E_MAX) - 2]);
+      s.append(sv('text', {
+        x: X(cand[0]) + 6, y: Y(cand[1] * E_MAX) - 6, 'text-anchor': 'start',
+        style: `fill:${color};font-weight:650;paint-order:stroke;stroke:var(--surface);stroke-width:3.5px;pointer-events:none`,
+      }, g.name));
+    }
+  }
+  $('zero-legend').replaceChildren(...zl);
 
   // axes
   let lastX = -99;
@@ -137,12 +196,12 @@ export function drawMatrix(ctx: Ctx): void {
     sv('path', { d: pd, fill: 'none', stroke: surface, 'stroke-width': 5, 'stroke-linejoin': 'round', 'pointer-events': 'none', opacity: 0.8 }),
     sv('path', { d: pd, fill: 'none', stroke: ink, 'stroke-width': 2, 'stroke-linejoin': 'round', 'pointer-events': 'none' }),
   );
-  const order = S.path.map((_, i) => i).filter((i) => i !== S.year).concat(S.year);
+  const order = S.path.map((_, i) => i).filter((i) => i !== S.phase).concat(S.phase);
   for (const i of order) {
-    const [d, e] = S.path[i]!, fixed = i === 0 || i === S.h, sel = i === S.year, r = sel ? 11 : small ? 7 : 9;
+    const [d, e] = S.path[i]!, fixed = i === 0, sel = i === S.phase, r = sel ? 11 : small ? 7 : 9;
     const g = sv('g', {
-      class: 'dot' + (fixed ? ' fixed' : ''), tabindex: 0, role: 'button', 'data-year': i, transform: `translate(${X(d)} ${Y(e)})`,
-      'aria-label': `Year ${i}: ratio ${ratioText(d)}, exemption ${exText(e)}${fixed ? ' (fixed)' : ''}`,
+      class: 'dot' + (fixed ? ' fixed' : ''), tabindex: 0, role: 'button', 'data-phase': i, transform: `translate(${X(d)} ${Y(e)})`,
+      'aria-label': `${phaseName(i)}: ratio ${ratioText(d)}, exemption ${exText(e)}${fixed ? ' (fixed)' : ''}`,
     });
     g.append(
       sv('circle', { r: 14, fill: 'transparent' }),
@@ -153,24 +212,35 @@ export function drawMatrix(ctx: Ctx): void {
     }
     g.addEventListener('pointerdown', (ev) => startDrag(ctx, ev as PointerEvent, i));
     g.addEventListener('keydown', (ev) => dotKey(ctx, ev as KeyboardEvent, i));
-    g.addEventListener('focus', () => { if (S.year !== i) ctx.setYear(i); });
+    g.addEventListener('focus', () => { if (S.phase !== i) ctx.setPhase(i); });
     s.append(g);
   }
   const focused = (document.activeElement as Element | null)?.closest?.('.dot');
-  const fy = focused?.getAttribute('data-year') ?? null;
   host.replaceChildren(cv, s);
-  if (fy !== null) (host.querySelector(`[data-year="${fy}"]`) as SVGElement | null)?.focus({ preventScroll: true });
+  // Keep keyboard focus on the grid, on the selected phase (it may have been renumbered).
+  if (focused) (host.querySelector(`[data-phase="${S.phase}"]`) as SVGElement | null)?.focus({ preventScroll: true });
+  const at = (ev: MouseEvent): Pt => {
+    const [d, e] = geo!.inv(ev.clientX, ev.clientY);
+    return [Math.min(Math.max(d, 0), 1), Math.min(Math.max(e, 0), E_MAX)];
+  };
   hit.addEventListener('pointermove', (ev) => {
     if (drag || !geo) return;
-    const pe = ev as PointerEvent, [d, e] = geo.inv(pe.clientX, pe.clientY);
-    pointTip(ctx, pe.clientX, pe.clientY, [Math.min(Math.max(d, 0), 1), Math.min(Math.max(e, 0), E_MAX)]);
+    const pe = ev as PointerEvent;
+    pointTip(ctx, pe.clientX, pe.clientY, at(pe), '', `Double-click to add phase ${S.path.length}`);
+  });
+  hit.addEventListener('dblclick', (ev) => {
+    if (!geo) return;
+    ev.preventDefault();
+    const [d, e] = at(ev as MouseEvent);
+    ctx.addPoint(d, e);
+    (host.querySelector(`[data-phase="${S.phase}"]`) as SVGElement | null)?.focus({ preventScroll: true });
   });
   hit.addEventListener('pointerleave', hideTip);
   s.addEventListener('pointermove', (ev) => {
     const dot = (ev.target as Element).closest('.dot');
     if (!drag && dot) {
-      const i = Number(dot.getAttribute('data-year'));
-      pointTip(ctx, (ev as PointerEvent).clientX, (ev as PointerEvent).clientY, S.path[i]!, `Year ${i} · `);
+      const i = Number(dot.getAttribute('data-phase'));
+      pointTip(ctx, (ev as PointerEvent).clientX, (ev as PointerEvent).clientY, S.path[i]!, `${phaseName(i)} · `);
     }
   });
   s.addEventListener('pointerleave', () => { if (!drag) hideTip(); });
@@ -179,17 +249,23 @@ export function drawMatrix(ctx: Ctx): void {
 function startDrag(ctx: Ctx, ev: PointerEvent, i: number) {
   ev.preventDefault();
   ctx.stopPlay();
-  if (i !== 0 && i !== ctx.S.h) drag = { i, id: ev.pointerId };
-  ctx.setYear(i);
-  (document.querySelector(`#matrix [data-year="${i}"]`) as SVGElement | null)?.focus({ preventScroll: true });
+  if (i !== 0) drag = { i, id: ev.pointerId };
+  ctx.setPhase(i);
+  (document.querySelector(`#matrix [data-phase="${i}"]`) as SVGElement | null)?.focus({ preventScroll: true });
 }
 
 function dotKey(ctx: Ctx, ev: KeyboardEvent, i: number) {
+  if ((ev.key === 'Delete' || ev.key === 'Backspace') && i !== 0) {
+    ev.preventDefault();
+    ctx.setPhase(i);
+    ($('remove') as HTMLButtonElement).click();
+    return;
+  }
   const step = ({ ArrowLeft: [-0.01, 0], ArrowRight: [0.01, 0], ArrowUp: [0, 5000], ArrowDown: [0, -5000] } as Record<string, [number, number]>)[ev.key];
   if (!step) return;
   ev.preventDefault();
   const p = ctx.S.path[i]!;
-  if (i !== 0 && i !== ctx.S.h) ctx.movePoint(i, p[0] + step[0], p[1] + step[1]);
+  if (i !== 0) ctx.movePoint(i, p[0] + step[0], p[1] + step[1]);
 }
 
 /** Window-level drag listeners; call once. `done` runs when a drag ends. */
@@ -198,7 +274,7 @@ export function bindDrag(ctx: Ctx, done: () => void): void {
     if (!drag || ev.pointerId !== drag.id || !geo) return;
     const [d, e] = geo.inv(ev.clientX, ev.clientY);
     ctx.movePoint(drag.i, d, e);
-    pointTip(ctx, ev.clientX, ev.clientY, ctx.S.path[drag.i]!, `Year ${drag.i} · `);
+    pointTip(ctx, ev.clientX, ev.clientY, ctx.S.path[drag.i]!, `${phaseName(drag.i)} · `);
   });
   for (const t of ['pointerup', 'pointercancel']) {
     addEventListener(t, () => {

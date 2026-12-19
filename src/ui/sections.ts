@@ -6,9 +6,9 @@ import { count, k$, musd, pct, share, usd, word } from './format';
 
 export function drawTiles(ctx: Ctx): void {
   const { S, model } = ctx;
-  const [d, e] = S.path[S.year]!, r = model.rate(d, e);
-  $('h-year').textContent = S.year === 0 ? 'Today' : `Year ${S.year} of ${S.h}`;
-  $('year-sub').textContent = S.year === 0
+  const [d, e] = S.path[S.phase]!, r = model.rate(d, e);
+  $('h-phase').textContent = S.phase === 0 ? 'Today' : `Phase ${S.phase} of ${S.path.length - 1}`;
+  $('phase-sub').textContent = S.phase === 0
     ? `One rate on land and buildings: ${(r * 1000).toFixed(2)} per $1,000 of value.`
     : `Per $1,000 of value: land ${(r * 1000).toFixed(2)}, buildings ${(r * (1 - d) * 1000).toFixed(2)}${e >= 500 && d < 1 ? ` after the first ${usd(e)}` : ''}. Today both pay ${(model.rate(0, 0) * 1000).toFixed(2)}.`;
   const tiles: Array<[string, string, string]> = [
@@ -29,8 +29,8 @@ export function drawTiles(ctx: Ctx): void {
 
 export function drawShift(ctx: Ctx): void {
   const { S, model } = ctx;
-  const [d, e] = S.path[S.year]!, when = S.year === 0 ? 'today' : `year ${S.year}`;
-  $('h-shift').textContent = S.year === 0 ? 'Where the levy comes from today' : `How the levy shifts by ${when}`;
+  const [d, e] = S.path[S.phase]!, when = S.phase === 0 ? 'today' : `phase ${S.phase}`;
+  $('h-shift').textContent = S.phase === 0 ? 'Where the levy comes from today' : `How the levy shifts by ${when}`;
   const row = (label: Cell, a: Agg): Cell[] => {
     const t0 = model.tax(a, 0, 0), t1 = model.tax(a, d, e);
     return [label, count(a.n), share(a.land / a.value), musd(t0), share(t0 / model.levy), musd(t1), share(t1 / model.levy),
@@ -61,6 +61,7 @@ export function drawMethod(ctx: Ctx): void {
     'Land share is only loosely tied to home value. Much of the lowest fifth\'s cut comes from condos, which are a large share of that group. Read the quintiles as a mix of home types.',
     'Classes come from the use_group column of the parcel table, which buckets assessor use codes. Commercial includes mixed-use buildings and manufacturing. Vacant & other includes parking lots, sites with no assessed building, farmland, and condo garage or storage units.',
     'The map colors each property by the change in its modeled bill. Condo buildings are drawn as one shape, so they show the change for all their units together.',
+    'Tax per sq ft of lot divides a property\'s modeled bill by its lot area: the largest lot_size among the parcels on the site, as in the fact_sites table. Condo units report no lot of their own, so a condo building\'s units share its lot. Area plans divide their total bill by the total lot area of their sites. The color scale steps through quantiles of today\'s and land-only values, and stays the same for every phase.',
     `The levy counts only parcels matched to the ${y} tax roll, because unmatched parcels can carry a stale bill (a split parcel repeats its parent's). A few roll parcels have no assessor record and are left out.`,
     'This is a snapshot. It assumes values, buildings and behavior stay the same. Home value is only a rough stand-in for income or wealth.',
     'Wisconsin\'s constitution requires uniform property taxation, so a split rate would likely need a change in state law or the constitution. This page explores design, not legal authority.',

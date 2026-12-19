@@ -7,6 +7,8 @@ export default defineConfig({
     target: 'es2022',
     chunkSizeWarningLimit: 2000,
     rolldownOptions: {
+      // Two pages: the designer and the land allocation explainer.
+      input: { main: 'index.html', land: 'land.html' },
       output: {
         // Vendor chunks change rarely; keeping them apart lets browsers keep
         // them cached across app deploys.

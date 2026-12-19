@@ -1,13 +1,13 @@
 // The map card: % / $ toggle, legend, address search, the selected property,
-// and recoloring the map when the selected year's (ratio, exemption) changes.
+// and recoloring the map when the selected phase's (ratio, exemption) changes.
 //
 // A recolor is: roll parcel bills up to sites and areas (~1 ms), push them as
 // feature-state (~15 ms for ~65k sites), then MapLibre applies the states and
-// repaints (~150-300 ms). While a path dot is dragged the map waits for release.
+// repaints (~150-300 ms). While a phase dot is dragged the map waits for release.
 import { readColumns, remote, strs } from '../data/assets';
-import { loadAddresses, searchAddresses, type AddressIndex } from '../data/lvt';
+import { loadAddresses, searchAddresses, siteGroups, type AddressIndex } from '../data/lvt';
 import { asset, type Manifest } from '../data/manifest';
-import { divergingStops, niceCeil } from '../map/colors';
+import { divergingStops, niceCeil, quantileBreaks, sequentialStops } from '../map/colors';
 import type { AreaShape, Hover, MapView } from '../map/map';
 import { rollup, type Rollup } from '../model/rollup';
 import { MAXABS, type Ctx, type Unit } from '../state';
@@ -16,7 +16,7 @@ import { dusd, exText, pct, ratioText, usd } from './format';
 import { hideTip, showTip } from './tip';
 
 export interface MapCard {
-  /** Call after every state change; recolors only when the year's point moved. */
+  /** Call after every state change; recolors only when the phase's point moved. */
   update(): void;
 }
 
@@ -48,7 +48,7 @@ export function mountMapCard(ctx: Ctx, manifest: Manifest, onState: () => void):
   const areaIndex = new Map(data.areaNames.map((s, i) => [s, i]));
 
   // The $ scale is fixed for the whole page (the 75th percentile of changes at
-  // land only, where they are largest), so colors compare across years.
+  // land only, where they are largest), so colors compare across phases.
   const landOnly = rollup(model, data.land, data.impr, data.site, data.siteIds.length, 1, 0);
   const usdMax = (() => {
     const dv: number[] = [];
@@ -56,6 +56,27 @@ export function mountMapCard(ctx: Ctx, manifest: Manifest, onState: () => void):
     dv.sort((a, b) => a - b);
     return niceCeil(dv[Math.floor(dv.length * 0.75)] ?? 1000);
   })();
+
+  // Lot area of each area plan: the sum of its sites' lots (a site counts toward
+  // the area of its first taxed parcel).
+  const siteArea = new Int32Array(data.siteIds.length).fill(-1);
+  for (let k = 0; k < data.site.length; k++) if (siteArea[data.site[k]!]! < 0) siteArea[data.site[k]!] = data.area[k]!;
+  const areaLot = new Float64Array(data.areaNames.length);
+  siteArea.forEach((a, s) => { if (a >= 0) areaLot[a] = areaLot[a]! + data.siteLot[s]!; });
+
+  // Tax per sq ft of lot is skewed (a tower pays 100× a house per sq ft), so its
+  // scale steps through quantiles of today's and land-only values pooled; it is
+  // fixed for the page, so phases compare.
+  const lotStops = (() => {
+    const v: number[] = [];
+    for (let i = 0; i < landOnly.n; i++) {
+      const a = data.siteLot[i]!;
+      if (a > 0 && landOnly.today[i]! > 0) v.push(landOnly.today[i]! / a, landOnly.plan[i]! / a);
+    }
+    v.sort((a, b) => a - b);
+    return sequentialStops(quantileBreaks(v, [0.02, 0.15, 0.35, 0.55, 0.75, 0.9, 0.98]));
+  })();
+  const perSqft = (v: number) => (v >= 10 ? '$' + v.toFixed(0) : '$' + v.toFixed(2));
 
   // ---- unit toggle and legend ---------------------------------------------
   const unitButtons = [...document.querySelectorAll<HTMLButtonElement>('#unit button')];
@@ -65,16 +86,20 @@ export function mountMapCard(ctx: Ctx, manifest: Manifest, onState: () => void):
     onState();
   }));
 
+  const stopsFor = () => (S.unit === 'lot' ? lotStops : divergingStops(S.unit === 'pct' ? MAXABS : usdMax));
+
   function legend() {
-    const max = S.unit === 'pct' ? MAXABS : usdMax;
-    const stops = divergingStops(max);
+    const stops = stopsFor();
     const grad = `linear-gradient(90deg, ${stops.map(([, c], i) => `${c} ${(i / (stops.length - 1)) * 100}%`).join(', ')})`;
+    const [d, e] = S.path[S.phase]!;
+    const lo = stops[0]![0], mid = stops[Math.floor(stops.length / 2)]![0], hi = stops[stops.length - 1]![0];
     const f = (v: number) => (S.unit === 'pct' ? pct(v) : dusd(v));
-    const [d, e] = S.path[S.year]!;
     $('legend').replaceChildren(
-      el('div', { class: 't' }, S.unit === 'pct' ? 'Change in tax' : 'Change in tax, dollars a year'),
+      el('div', { class: 't' }, S.unit === 'pct' ? 'Change in tax' : S.unit === 'usd' ? 'Change in tax, dollars a year' : 'Tax per sq ft of lot, a year'),
       el('div', { class: 'bar', style: `background:${grad}` }),
-      el('div', { class: 'ticks' }, el('span', {}, f(-max)), el('span', {}, 'no change'), el('span', {}, f(max) + '+')),
+      S.unit === 'lot'
+        ? el('div', { class: 'ticks' }, el('span', {}, perSqft(lo)), el('span', {}, perSqft(mid)), el('span', {}, perSqft(hi) + '+'))
+        : el('div', { class: 'ticks' }, el('span', {}, f(lo)), el('span', {}, 'no change'), el('span', {}, f(hi) + '+')),
       el('div', { class: 'keys' }, el('span', {}, el('i', { style: 'background:#d3d8dd' }), 'Exempt'), el('span', {}, `${ratioText(d)}, ${exText(e)}`)),
     );
   }
@@ -82,22 +107,25 @@ export function mountMapCard(ctx: Ctx, manifest: Manifest, onState: () => void):
   function paint() {
     unitButtons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.unit === S.unit)));
     legend();
-    view?.paint(S.unit === 'pct' ? 'c' : 'u', S.unit === 'pct' ? MAXABS : usdMax);
+    view?.paint(S.unit === 'pct' ? 'c' : S.unit === 'usd' ? 'u' : 's', stopsFor());
+    $('map-sub').textContent = S.unit === 'lot'
+      ? "Each property's modeled tax divided by its lot area, on one scale for every phase. Weighting the tax toward land makes it follow location, so neighbors look more alike. Zoomed out, area plans show their total tax over their total lot area."
+      : "Change in each property's tax from today. Zoomed out, area plans show the change for all their parcels.";
   }
 
   // ---- recolor ---------------------------------------------------------------
   function recolor() {
     timer = 0;
     if (!view) return;
-    const [d, e] = S.path[S.year]!;
+    const [d, e] = S.path[S.phase]!;
     const k = `${d}|${e}`;
     if (k === applied) return;
     applied = k;
     const t0 = performance.now();
     rollup(model, data.land, data.impr, data.site, siteBufs.n, d, e, siteBufs);
     rollup(model, data.land, data.impr, data.area, areaBufs.n, d, e, areaBufs);
-    push('sites', data.siteIds, siteBufs);
-    push('areas', data.areaNames, areaBufs);
+    push('sites', data.siteIds, siteBufs, data.siteLot);
+    push('areas', data.areaNames, areaBufs, areaLot);
     perf.recolorMs = performance.now() - t0;
     perf.recolors++;
     void view.idle().then(() => {
@@ -110,13 +138,15 @@ export function mountMapCard(ctx: Ctx, manifest: Manifest, onState: () => void):
 
   const cBuf = new Float64Array(Math.max(siteBufs.n, areaBufs.n));
   const uBuf = new Float64Array(cBuf.length);
-  function push(source: 'sites' | 'areas', ids: string[], r: Rollup) {
+  const sBuf = new Float64Array(cBuf.length);
+  function push(source: 'sites' | 'areas', ids: string[], r: Rollup, lot: Float64Array) {
     for (let i = 0; i < r.n; i++) {
       const t = r.today[i]!;
       cBuf[i] = t > 0 ? r.plan[i]! / t - 1 : NaN;
-      uBuf[i] = r.plan[i]! - t;
+      uBuf[i] = t > 0 ? r.plan[i]! - t : NaN;
+      sBuf[i] = t > 0 && lot[i]! > 0 ? r.plan[i]! / lot[i]! : NaN;
     }
-    view!.setStates(source, ids, cBuf.subarray(0, r.n), uBuf.subarray(0, r.n));
+    view!.setStates(source, ids, { c: cBuf.subarray(0, r.n), u: uBuf.subarray(0, r.n), s: sBuf.subarray(0, r.n) });
   }
 
   // Applying ~65k feature-states costs MapLibre ~150-300 ms of main-thread time
@@ -124,7 +154,7 @@ export function mountMapCard(ctx: Ctx, manifest: Manifest, onState: () => void):
   // the map waits and recolors once on release; the matrix and charts stay live.
   function schedule() {
     if (!view || timer) return;
-    const [d, e] = S.path[S.year]!;
+    const [d, e] = S.path[S.phase]!;
     if (`${d}|${e}` === applied) return;
     if (ctx.dragging()) {
       status.hidden = false;
@@ -143,23 +173,26 @@ export function mountMapCard(ctx: Ctx, manifest: Manifest, onState: () => void):
 
   function onHover(h: Hover | null, x: number, y: number) {
     if (!h) return hideTip();
-    const yr = S.year === 0 ? 'Today' : `Year ${S.year}`;
+    const yr = S.phase === 0 ? 'Today' : `Phase ${S.phase}`;
     if (h.kind === 'area') {
       const i = areaIndex.get(h.name);
       if (i === undefined) return hideTip();
-      const t = areaBufs.today[i]!, p = areaBufs.plan[i]!;
+      const t = areaBufs.today[i]!, p = areaBufs.plan[i]!, a = areaLot[i]!;
+      if (S.unit === 'lot' && a > 0) return showTip(x, y, h.name, [[perSqft(p / a), `per sq ft of lot, ${yr.toLowerCase()}`], [perSqft(t / a), 'today']]);
       return showTip(x, y, h.name, [[pct(p / t - 1, 1), `all parcels, ${yr.toLowerCase()}`], [dusd(p - t), 'a year in total']]);
     }
     const i = siteIndex.get(h.id);
     const title = siteAddr?.get(h.id) ?? 'Property';
     if (i === undefined) return showTip(x, y, title, [['Exempt', 'or no assessed value']]);
-    const { today, plan } = siteBills(i);
+    const { today, plan } = siteBills(i), lot = data.siteLot[i]!;
+    if (S.unit === 'lot' && lot > 0) {
+      return showTip(x, y, title, [[perSqft(plan / lot), `per sq ft of lot, ${yr.toLowerCase()}`], [perSqft(today / lot), 'today'],
+        [Math.round(lot).toLocaleString('en-US'), 'sq ft of lot'], ['', groupName(i)]]);
+    }
     showTip(x, y, title, [[pct(plan / today - 1, 1), `${yr.toLowerCase()} vs today`], [usd(plan), `a year, from ${usd(today)}`], ['', groupName(i)]]);
   }
 
-  // A site's group: its first parcel's (condo buildings are all Condo).
-  const siteGroup = new Int16Array(data.siteIds.length).fill(-1);
-  for (let k = 0; k < data.site.length; k++) if (siteGroup[data.site[k]!]! < 0) siteGroup[data.site[k]!] = data.group[k]!;
+  const siteGroup = siteGroups(data);
   const groupName = (site: number) => ctx.groups[siteGroup[site]!]?.name ?? '';
 
   // ---- selected property ---------------------------------------------------
@@ -185,22 +218,23 @@ export function mountMapCard(ctx: Ctx, manifest: Manifest, onState: () => void):
     };
     const today = bill(0, 0);
     const bills = S.path.map(([d, e]) => bill(d, e));
-    const now = bills[S.year]!;
+    const now = bills[S.phase]!;
     const land = parcels.reduce((s, k) => s + data.land[k]!, 0), impr = parcels.reduce((s, k) => s + data.impr[k]!, 0);
     host.replaceChildren(
       el('div', { class: 'head' },
         el('b', {}, title),
-        el('span', {}, `${groupName(i)}${parcels.length > 1 ? ` · ${parcels.length} parcels` : ''} · land ${usd(land)}, buildings ${usd(impr)}`),
+        el('span', {}, `${groupName(i)}${parcels.length > 1 ? ` · ${parcels.length} parcels` : ''} · land ${usd(land)}, buildings ${usd(impr)}${data.siteLot[i]! > 0 ? ` · ${Math.round(data.siteLot[i]!).toLocaleString('en-US')} sq ft lot` : ''}`),
         clear),
       el('div', { class: 'scroll', id: 'picked-table' }),
     );
-    table('picked-table', ['', ...S.path.map((_, y) => (y === 0 ? 'Today' : String(y)))], [
+    table('picked-table', ['', ...S.path.map((_, y) => (y === 0 ? 'Today' : `P${y}`))], [
       ['Tax', ...bills.map((b) => usd(b))],
       ['Change', ...bills.map((b) => (b === today ? '' : `${pct(b / today - 1)}`))],
+      ...(data.siteLot[i]! > 0 ? [['Per sq ft of lot', ...bills.map((b) => perSqft(b / data.siteLot[i]!))]] : []),
     ]);
     const tr = host.querySelectorAll('tr');
-    tr.forEach((row) => row.children[S.year + 1]?.classList.add('sel-col'));
-    host.querySelector('.head span')!.append(` · ${S.year === 0 ? 'today' : `year ${S.year}`}: ${usd(now)} (${pct(now / today - 1, 1)})`);
+    tr.forEach((row) => row.children[S.phase + 1]?.classList.add('sel-col'));
+    host.querySelector('.head span')!.append(` · ${S.phase === 0 ? 'today' : `phase ${S.phase}`}: ${usd(now)} (${pct(now / today - 1, 1)})`);
   }
 
   function select(siteId: string | null, lngLat?: [number, number] | null) {
@@ -268,7 +302,7 @@ export function mountMapCard(ctx: Ctx, manifest: Manifest, onState: () => void):
   };
 }
 
-async function loadAreas(m: Manifest): Promise<AreaShape[]> {
+export async function loadAreas(m: Manifest): Promise<AreaShape[]> {
   const a = asset(m, 'fact_area_plans');
   if (!a) return [];
   const c = await readColumns(await remote(a), ['area_plan_name', 'geom_4326_geojson']);
@@ -282,7 +316,7 @@ async function loadAreas(m: Manifest): Promise<AreaShape[]> {
   return out;
 }
 
-function mountSearch(host: HTMLElement, load: () => Promise<AddressIndex>, onPick: (k: number) => void) {
+export function mountSearch(host: HTMLElement, load: () => Promise<AddressIndex>, onPick: (k: number) => void) {
   let idx: AddressIndex | null = null;
   let hits: number[] = [];
   let active = -1;

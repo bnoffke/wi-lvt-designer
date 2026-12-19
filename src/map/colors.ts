@@ -17,10 +17,50 @@ export function divergingStops(max: number): Array<[number, string]> {
   return [[-max, neg], [-max / 2, mix(mid, neg, 0.55)], [0, mid], [max / 2, mix(mid, pos, 0.55)], [max, pos]];
 }
 
+/** Light to dark, low to high tax per square foot of lot (no diverging meaning). */
+const SEQ = ['#f6f1e4', '#efd9a7', '#e2ad6b', '#cc7a4a', '#a54b3f', '#6e2a3f', '#3b1a33'];
+
+/** Sequential stops at the given breaks (ascending, one per color). */
+export function sequentialStops(breaks: number[]): Array<[number, string]> {
+  return breaks.map((b, i) => [b, SEQ[Math.round((i / (breaks.length - 1)) * (SEQ.length - 1))]!]);
+}
+
+/** Breaks for a skewed, positive measure: rounded quantiles, strictly increasing. */
+export function quantileBreaks(sorted: ArrayLike<number>, qs: number[]): number[] {
+  const out: number[] = [];
+  for (const q of qs) {
+    const v = sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] ?? 0;
+    const p = 10 ** Math.floor(Math.log10(Math.max(v, 1e-6)) - 1);
+    const r = Math.round(v / p) * p;
+    out.push(out.length && r <= out[out.length - 1]! ? out[out.length - 1]! * 1.05 : r);
+  }
+  return out;
+}
+
 /** A round number at or above x: 1, 2 or 5 times a power of ten. */
 export function niceCeil(x: number): number {
   if (!(x > 0)) return 1;
   const p = 10 ** Math.floor(Math.log10(x));
   for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= x) return m * p;
   return 10 * p;
+}
+
+/**
+ * Land value alignment index: blue below 1 (pays less as tax shifts to land),
+ * orange above. Values are log2(LVAI), so ½× and 2× sit equally far from 1.
+ */
+export const LVAI_COLORS = { lo: '#1f7fb8', mid: '#ece9e2', hi: '#d9730d' };
+export function lvaiStops(maxLog2: number): Array<[number, string]> {
+  const { lo, mid, hi } = LVAI_COLORS;
+  return [[-maxLog2, lo], [-maxLog2 / 2, mix(mid, lo, 0.55)], [0, mid], [maxLog2 / 2, mix(mid, hi, 0.55)], [maxLog2, hi]];
+}
+
+/**
+ * Land share of value: one green hue, light to dark. Most properties are 10–40%
+ * land, so the steps are closer together there.
+ */
+const LAND = ['#f4f1e1', '#d7e3b5', '#a9cc8a', '#6fae6a', '#3d8a55', '#1f6142', '#123b2b'];
+export const LAND_BREAKS = [0.05, 0.12, 0.2, 0.28, 0.4, 0.6, 0.9];
+export function landShareStops(): Array<[number, string]> {
+  return LAND.map((c, i) => [LAND_BREAKS[i]!, c]);
 }

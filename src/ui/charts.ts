@@ -1,6 +1,6 @@
-// Line chart of change by year, stacked "who pays" columns, and home-value quintiles.
+// Line chart of change by phase, stacked "who pays" columns, and home-value quintiles.
 import type { Agg } from '../model/agg';
-import type { Ctx } from '../state';
+import { phaseName, type Ctx } from '../state';
 import { $, css, el, key, sv, table } from './dom';
 import { dusd, exText, k$, pct, ratioText, share, usd } from './format';
 import { keyTip, type TipRow } from './tip';
@@ -14,12 +14,12 @@ function series(ctx: Ctx): Series[] {
   return out;
 }
 
-const yearName = (ctx: Ctx, i: number) => {
-  const S = ctx.S;
-  return i === 0 ? 'Today' : i === S.h ? `Year ${i}: land only` : `Year ${i}: ${ratioText(S.path[i]![0])}, ${exText(S.path[i]![1])} exemption`;
+const longName = (ctx: Ctx, i: number) => {
+  const [d, e] = ctx.S.path[i]!;
+  return i === 0 ? 'Today' : `${phaseName(i)}: ${ratioText(d)}${d > 0.995 ? '' : `, ${exText(e)} exemption`}`;
 };
 
-function yearHits(
+function phaseHits(
   ctx: Ctx, s: SVGElement, hostId: string, n: number, X: (i: number) => number, band: number,
   m: { t: number }, h: number, rows: (i: number) => TipRow[],
 ) {
@@ -27,15 +27,15 @@ function yearHits(
     const r = sv('rect', {
       x: X(i) - band / 2, y: m.t, width: band, height: h, fill: 'transparent', tabindex: 0, role: 'button',
       style: 'cursor:pointer;outline-offset:-2px', 'data-hit': i,
-      'aria-label': `Year ${i}. ` + rows(i).map((x) => `${x[1]} ${x[0]}`).join(', '),
+      'aria-label': `${phaseName(i)}. ` + rows(i).map((x) => `${x[1]} ${x[0]}`).join(', '),
     });
-    keyTip(r, yearName(ctx, i), () => rows(i));
-    r.addEventListener('click', () => { ctx.stopPlay(); ctx.setYear(i); });
+    keyTip(r, longName(ctx, i), () => rows(i));
+    r.addEventListener('click', () => { ctx.stopPlay(); ctx.setPhase(i); });
     r.addEventListener('keydown', (ev) => {
       const k = (ev as KeyboardEvent).key;
       if (k === 'Enter' || k === ' ') {
         ev.preventDefault();
-        ctx.setYear(i);
+        ctx.setPhase(i);
         (document.querySelector(`#${hostId} [data-hit="${i}"]`) as SVGElement | null)?.focus();
       }
     });
@@ -43,22 +43,22 @@ function yearHits(
   }
 }
 
-function xYears(ctx: Ctx, s: SVGElement, X: (i: number) => number, y: number, n: number, W: number) {
+function xPhases(ctx: Ctx, s: SVGElement, X: (i: number) => number, y: number, n: number, W: number) {
   const step = n > 10 ? 3 : n > 5 && W < 380 ? 2 : 1;
   for (let i = 0; i <= n; i += step) {
-    s.append(sv('text', { x: X(i), y, 'text-anchor': 'middle', class: i === ctx.S.year ? 'strong' : '' }, i === 0 ? 'Today' : i));
+    s.append(sv('text', { x: X(i), y, 'text-anchor': 'middle', class: i === ctx.S.phase ? 'strong' : '' }, i === 0 ? 'Today' : `P${i}`));
   }
 }
 
 export function drawLines(ctx: Ctx): void {
   const { S, model } = ctx;
   const SERIES = series(ctx);
-  const host = $('lines'), W = host.clientWidth, n = S.h, m = { l: 48, r: 128, t: 12, b: 28 }, w = W - m.l - m.r, h = 300;
+  const host = $('lines'), W = host.clientWidth, n = S.path.length - 1, m = { l: 48, r: 128, t: 12, b: 28 }, w = W - m.l - m.r, h = 300;
   const vals = SERIES.map((x) => S.path.map(([d, e]) => model.change(x.agg, d, e)));
   const all = vals.flat();
   const lo = Math.min(-0.6, Math.floor(Math.min(...all) * 5) / 5), hi = Math.max(0.4, Math.ceil(Math.max(...all) * 5) / 5);
-  const X = (i: number) => m.l + (i / n) * w, Y = (v: number) => m.t + ((hi - v) / (hi - lo)) * h;
-  const s = sv('svg', { width: W, height: m.t + h + m.b, role: 'group', 'aria-label': 'Line chart of tax change by year' });
+  const X = (i: number) => m.l + (n ? i / n : 0.5) * w, Y = (v: number) => m.t + ((hi - v) / (hi - lo)) * h;
+  const s = sv('svg', { width: W, height: m.t + h + m.b, role: 'group', 'aria-label': 'Line chart of tax change by phase' });
   for (let k = Math.round(lo * 5); k <= Math.round(hi * 5); k++) {
     const v = k / 5;
     s.append(
@@ -66,30 +66,31 @@ export function drawLines(ctx: Ctx): void {
       sv('text', { x: m.l - 8, y: Y(v) + 4, 'text-anchor': 'end', class: 'num' }, pct(v)),
     );
   }
-  s.append(sv('line', { x1: X(S.year), x2: X(S.year), y1: m.t, y2: m.t + h, stroke: css('--axis') }));
+  s.append(sv('line', { x1: X(S.phase), x2: X(S.phase), y1: m.t, y2: m.t + h, stroke: css('--axis') }));
+  if (!n) s.append(sv('text', { x: m.l + w / 2, y: m.t + 24, 'text-anchor': 'middle' }, 'Add a phase on the grid to see the change'));
   // end labels, nudged apart
   const ends = SERIES.map((x, i) => ({ name: x.name, i, y: Y(vals[i]![n]!) })).sort((a, b) => a.y - b.y);
   for (let k = 1; k < ends.length; k++) ends[k]!.y = Math.max(ends[k]!.y, ends[k - 1]!.y + 14);
   SERIES.forEach((x, i) => {
     const c = css(x.color);
     s.append(sv('path', { d: vals[i]!.map((v, k) => `${k ? 'L' : 'M'}${X(k)},${Y(v)}`).join(''), fill: 'none', stroke: c, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
-    s.append(sv('circle', { cx: X(S.year), cy: Y(vals[i]![S.year]!), r: 5, fill: c, stroke: css('--surface'), 'stroke-width': 2 }));
+    s.append(sv('circle', { cx: X(S.phase), cy: Y(vals[i]![S.phase]!), r: 5, fill: c, stroke: css('--surface'), 'stroke-width': 2 }));
   });
   ends.forEach((o) => s.append(sv('text', { x: X(n) + 10, y: o.y + 4 }, `${o.name.replace('Median-value', 'Median')} ${pct(vals[o.i]![n]!)}`)));
-  xYears(ctx, s, X, m.t + h + 20, n, W);
-  yearHits(ctx, s, 'lines', n, X, w / n, m, h, (i) => SERIES.map((x, k) => [pct(vals[k]![i]!, 1), x.name, css(x.color)] as TipRow));
+  xPhases(ctx, s, X, m.t + h + 20, n, W);
+  phaseHits(ctx, s, 'lines', n, X, n ? w / n : w, m, h, (i) => SERIES.map((x, k) => [pct(vals[k]![i]!, 1), x.name, css(x.color)] as TipRow));
   host.replaceChildren(s);
   $('lines-legend').replaceChildren(...SERIES.map((x) => el('span', {}, key(`var(${x.color})`, true), x.name)));
   const cols: Array<[string, Agg]> = [...(model.homes.n ? [['Median-value home', model.typical] as [string, Agg]] : []), ...ctx.groups.map((g) => [g.name, g.agg] as [string, Agg])];
-  table('lines-table', ['Year', 'Ratio', 'Exemption', ...cols.map((c) => c[0])],
+  table('lines-table', ['Phase', 'Ratio', 'Exemption', ...cols.map((c) => c[0])],
     S.path.map(([d, e], i) => [i ? String(i) : 'Today', ratioText(d), exText(e), ...cols.map((c) => pct(model.change(c[1], d, e), 1))]),
-    { cls: (i) => (i === S.year ? 'sel' : '') });
+    { cls: (i) => (i === S.phase ? 'sel' : '') });
 }
 
 export function drawPays(ctx: Ctx): void {
   const { S, model } = ctx;
   const stack = [...ctx.groups].sort((a, b) => a.style.stack - b.style.stack);
-  const host = $('pays'), W = host.clientWidth, n = S.h, m = { l: 48, r: 128, t: 12, b: 28 }, w = W - m.l - m.r, h = 300;
+  const host = $('pays'), W = host.clientWidth, n = S.path.length - 1, m = { l: 48, r: 128, t: 12, b: 28 }, w = W - m.l - m.r, h = 300;
   const band = w / (n + 1), bw = Math.min(24, band * 0.7);
   const X = (i: number) => m.l + (i + 0.5) * band, Y = (v: number) => m.t + (1 - v) * h;
   const sh = S.path.map(([d, e]) => new Map(stack.map((g) => [g.key, model.tax(g.agg, d, e) / model.levy])));
@@ -101,7 +102,7 @@ export function drawPays(ctx: Ctx): void {
   let lastLab = Infinity;
   for (let i = 0; i <= n; i++) {
     let acc = 0;
-    if (i === S.year) s.append(sv('rect', { x: X(i) - bw / 2 - 4, y: m.t - 4, width: bw + 8, height: h + 8, rx: 4, fill: css('--grid') }));
+    if (i === S.phase) s.append(sv('rect', { x: X(i) - bw / 2 - 4, y: m.t - 4, width: bw + 8, height: h + 8, rx: 4, fill: css('--grid') }));
     for (const g of stack) {
       const v = sh[i]!.get(g.key)!, y1 = Y(acc + v), y0 = Y(acc);
       s.append(sv('rect', { x: X(i) - bw / 2, y: y1 + 1, width: bw, height: Math.max(0, y0 - y1 - 2), fill: css(g.style.color) }));
@@ -112,13 +113,13 @@ export function drawPays(ctx: Ctx): void {
       acc += v;
     }
   }
-  xYears(ctx, s, X, m.t + h + 20, n, W);
-  yearHits(ctx, s, 'pays', n, X, band, m, h, (i) => [...stack].reverse().map((g) => [share(sh[i]!.get(g.key)!), g.name, css(g.style.color)] as TipRow));
+  xPhases(ctx, s, X, m.t + h + 20, n, W);
+  phaseHits(ctx, s, 'pays', n, X, band, m, h, (i) => [...stack].reverse().map((g) => [share(sh[i]!.get(g.key)!), g.name, css(g.style.color)] as TipRow));
   host.replaceChildren(s);
   $('pays-legend').replaceChildren(...[...stack].reverse().map((g) => el('span', {}, key(`var(${g.style.color})`), g.name)));
-  table('pays-table', ['Year', ...ctx.groups.map((g) => g.name)],
+  table('pays-table', ['Phase', ...ctx.groups.map((g) => g.name)],
     sh.map((r, i) => [i ? String(i) : 'Today', ...ctx.groups.map((g) => share(r.get(g.key)!))]),
-    { cls: (i) => (i === S.year ? 'sel' : '') });
+    { cls: (i) => (i === S.phase ? 'sel' : '') });
 }
 
 const QN = ['Lowest fifth', 'Second', 'Middle', 'Fourth', 'Highest fifth'];
@@ -126,8 +127,8 @@ const rangeText = (lo: number, hi: number, i: number) => (i === 0 ? `under ${k$(
 
 export function drawQuint(ctx: Ctx): void {
   const { S, model } = ctx;
-  const [d, e] = S.path[S.year]!, host = $('quint'), W = host.clientWidth, small = W < 560;
-  $('h-quint').textContent = `Homes by value: ${S.year === 0 ? 'today' : 'year ' + S.year} compared with today`;
+  const [d, e] = S.path[S.phase]!, host = $('quint'), W = host.clientWidth, small = W < 560;
+  $('h-quint').textContent = `Homes by value: ${S.phase === 0 ? 'today' : 'phase ' + S.phase} compared with today`;
   const homeNames = ctx.groups.filter((g) => g.style.home).map((g) => g.name.toLowerCase());
   $('quint-sub').textContent = `${homeNames.join(', ').replace(/^./, (c) => c.toUpperCase())} ranked by ${ctx.data.year} value and split into five equal groups. Higher effective rates on higher-value homes are progressive.`;
   const q = model.quintiles.map((x) => ({
@@ -167,10 +168,10 @@ export function drawQuint(ctx: Ctx): void {
   });
   host.replaceChildren(s);
   const eff0 = (x: (typeof q)[number]) => x.t0 / x.v, eff = (x: (typeof q)[number]) => x.t1 / x.v, pc = (v: number) => (v * 100).toFixed(2) + '%';
-  $('quint-read').textContent = S.year === 0
+  $('quint-read').textContent = S.phase === 0
     ? `Today every home pays the same effective rate, ${pc(eff0(q[0]!))} of value.`
     : `The lowest-value fifth pays ${pc(eff(q[0]!))} of value and the highest pays ${pc(eff(q[4]!))}. Today both pay ${pc(eff0(q[0]!))}.`;
-  table('quint-table', ['Homes by value', 'Value range', 'Condos', 'Land share', 'Avg bill today', S.year === 0 ? 'Avg bill' : `Avg bill, year ${S.year}`, 'Change', 'Effective rate'],
+  table('quint-table', ['Homes by value', 'Value range', 'Condos', 'Land share', 'Avg bill today', S.phase === 0 ? 'Avg bill' : `Avg bill, phase ${S.phase}`, 'Change', 'Effective rate'],
     q.map((x, i) => [QN[i]!, rangeText(x.lo, x.hi, i), Math.round(x.condoShare * 100) + '%', Math.round((x.agg.land / x.agg.value) * 100) + '%',
       usd(x.t0), usd(x.t1), `${dusd(x.t1 - x.t0) || '$0'} (${pct(x.c, 1)})`, pc(eff(x))]));
 }

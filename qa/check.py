@@ -22,6 +22,8 @@ ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "out"
 PROFILE = ROOT / ".profile"
 ARGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]
+# A five-phase path, so there is something to step through and drag.
+SAMPLE = "#lens=typ&pts=20000.60000_40000.90000_60000.80000_80000.40000_100000.0&ph=0"
 BUDGETS = {"recolor_ms": 60, "recolor_idle_ms": 400, "page_painted_ms": 4000}
 
 IDLE_JS = """(t) => new Promise((res) => {
@@ -32,7 +34,7 @@ IDLE_JS = """(t) => new Promise((res) => {
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--url", default="http://127.0.0.1:5174/?manifest=/dev-assets/manifest.json")
+    ap.add_argument("--url", default="http://127.0.0.1:5174/?manifest=/dev-assets/manifest.json" + SAMPLE)
     ap.add_argument("--cold", action="store_true")
     args = ap.parse_args()
     OUT.mkdir(exist_ok=True)
@@ -49,22 +51,20 @@ def main() -> None:
         page.goto(args.url)
         page.wait_for_function("window.__lvt && Number.isFinite(window.__lvt.perf.mapReadyMs)", timeout=120_000)
         marks = page.evaluate("""() => Object.fromEntries(performance.getEntriesByType('mark').map(m => [m.name, Math.round(m.startTime)]))""")
-        presets = page.evaluate("() => performance.getEntriesByName('presets')[0]?.duration")
         report["marks"] = marks
-        report["presets_ms"] = round(presets or 0, 1)
         report["map_ready_ms"] = round(page.evaluate("window.__lvt.perf.mapReadyMs"))
-        print("marks", marks, "presets", report["presets_ms"], "map ready", report["map_ready_ms"])
+        print("marks", marks, "map ready", report["map_ready_ms"])
         page.screenshot(path=str(OUT / "desktop-full.png"), full_page=True)
 
-        # Zoom into parcels, then step through the years.
+        # Zoom into parcels, then step through the phases.
         page.locator(".map-card").scroll_into_view_if_needed()
         page.evaluate("() => window.__lvt.perf.map.jumpTo({center: [-89.392, 43.072], zoom: 15})")
         page.evaluate(IDLE_JS, 20000)
         page.locator(".map-card").screenshot(path=str(OUT / "map-parcels.png"))
         rec, idle = [], []
-        h = page.evaluate("window.__lvt.ctx.S.h")
+        h = page.evaluate("window.__lvt.ctx.S.path.length - 1")
         for y in range(1, h + 1):
-            page.evaluate("(y) => window.__lvt.ctx.setYear(y)", y)
+            page.evaluate("(y) => window.__lvt.ctx.setPhase(y)", y)
             page.wait_for_function("(n) => window.__lvt.perf.recolors >= n", arg=y + 1, timeout=10000)
             t0 = time.time()
             page.wait_for_function("() => Number.isFinite(window.__lvt.perf.recolorIdleMs)", timeout=20000)
@@ -75,21 +75,21 @@ def main() -> None:
             _ = t0
         report["recolor_ms"] = round(statistics.median(rec), 1)
         report["recolor_idle_ms"] = round(statistics.median(idle), 1)
-        print(f"recolor median {report['recolor_ms']} ms, to idle {report['recolor_idle_ms']} ms over {len(rec)} years")
+        print(f"recolor median {report['recolor_ms']} ms, to idle {report['recolor_idle_ms']} ms over {len(rec)} phases")
         page.locator(".map-card").screenshot(path=str(OUT / "map-land-only.png"))
 
-        # Drag a path dot for a second and count long tasks.
+        # Drag a phase dot for a second and count long tasks.
         page.evaluate("""() => { window.__long = []; new PerformanceObserver(l => window.__long.push(...l.getEntries().map(e => e.duration))).observe({type: 'longtask', buffered: false}); }""")
-        page.evaluate("() => window.__lvt.ctx.setYear(4)")
-        page.locator("#matrix").scroll_into_view_if_needed()
-        dot = page.locator('#matrix [data-year="4"]').bounding_box()
+        page.evaluate("() => window.__lvt.ctx.setPhase(2)")
+        page.locator('#matrix [data-phase="2"]').scroll_into_view_if_needed()
+        dot = page.locator('#matrix [data-phase="2"]').bounding_box()
         before = page.evaluate("window.__lvt.perf.recolors")
         x, y0 = dot["x"] + dot["width"] / 2, dot["y"] + dot["height"] / 2
         page.mouse.move(x, y0)
         page.mouse.down()
         t0 = time.time()
         for k in range(40):
-            page.mouse.move(x + k * 4, y0 - k * 2)
+            page.mouse.move(x + k * 2, y0 - k * 2)
         during = page.evaluate("window.__lvt.perf.recolors") - before
         page.mouse.up()
         drag_s = time.time() - t0
@@ -99,6 +99,15 @@ def main() -> None:
         report["drag"] = {"moves": 40, "seconds": round(drag_s, 2), "recolors_during": during, "recolors_after": page.evaluate("window.__lvt.perf.recolors") - before - during,
                           "longtasks": len(long), "longest_ms": round(max(long, default=0))}
         print("drag", report["drag"])
+
+        # Double-click the grid to add a phase.
+        n0 = page.evaluate("window.__lvt.ctx.S.path.length")
+        grid = page.locator("#matrix .grid-hit").bounding_box()
+        page.mouse.dblclick(grid["x"] + grid["width"] * 0.3, grid["y"] + grid["height"] * 0.3)
+        report["dblclick_added"] = page.evaluate("window.__lvt.ctx.S.path.length") - n0
+        if report["dblclick_added"] != 1:
+            report["failures"].append("double-click did not add a phase")
+        print("double-click added", report["dblclick_added"], "phase")
 
         # $ toggle, search and the selected property.
         page.click('#unit button[data-unit="usd"]')

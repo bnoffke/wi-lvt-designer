@@ -23,5 +23,11 @@ describe.skipIf(!file)('fact_parcels web asset', () => {
     expect(m.change(m.group('apt')!, 1, 0)).toBeCloseTo(-0.601, 3);
     expect(m.change(m.typical, 1, 0)).toBeCloseTo(0.2142, 3);
     expect(m.typicalRange).toEqual([415_600, 451_100]);
+    // Every taxed site has a lot, condo buildings included (their units carry 0).
+    expect(d.siteLot.length).toBe(d.siteIds.length);
+    expect(d.siteLot.every((v) => v > 0)).toBe(true);
+    const condo = d.labels.indexOf('Condo');
+    const condoSite = d.site[d.group.indexOf(condo)]!;
+    expect(d.siteLot[condoSite]).toBeGreaterThan(0);
   });
 });
