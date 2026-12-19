@@ -1,0 +1,70 @@
+// Headline tiles, the levy shift table and the method notes.
+import type { Agg } from '../model/agg';
+import type { Ctx } from '../state';
+import { $, el, key, table, type Cell } from './dom';
+import { count, k$, musd, pct, share, usd, word } from './format';
+
+export function drawTiles(ctx: Ctx): void {
+  const { S, model } = ctx;
+  const [d, e] = S.path[S.year]!, r = model.rate(d, e);
+  $('h-year').textContent = S.year === 0 ? 'Today' : `Year ${S.year} of ${S.h}`;
+  $('year-sub').textContent = S.year === 0
+    ? `One rate on land and buildings: ${(r * 1000).toFixed(2)} per $1,000 of value.`
+    : `Per $1,000 of value: land ${(r * 1000).toFixed(2)}, buildings ${(r * (1 - d) * 1000).toFixed(2)}${e >= 500 && d < 1 ? ` after the first ${usd(e)}` : ''}. Today both pay ${(model.rate(0, 0) * 1000).toFixed(2)}.`;
+  const tiles: Array<[string, string, string]> = [
+    ['Ratio', d > 0.995 ? 'Land only' : '1:' + +(1 / (1 - d)).toFixed(2), 'buildings : land'],
+    ['Exemption', d >= 1 ? 'None needed' : usd(e), d >= 1 ? 'buildings are untaxed' : 'per parcel, buildings only'],
+  ];
+  if (model.homes.n) {
+    const t = model.typical, t0 = model.tax(t, 0, 0) / t.n, t1 = model.tax(t, d, e) / t.n;
+    tiles.push(['Median-value home', pct(t1 / t0 - 1), `${usd(t0)} → ${usd(t1)} a year`]);
+  }
+  for (const g of ctx.groups) {
+    if (!g.style.tile) continue;
+    const c = model.change(g.agg, d, e);
+    tiles.push([g.name, pct(c), `${word(c)} in total`]);
+  }
+  $('tiles').replaceChildren(...tiles.map(([l, v, s]) => el('div', { class: 'tile' }, el('div', { class: 'l' }, l), el('div', { class: 'v' }, v), el('div', { class: 'd' }, s))));
+}
+
+export function drawShift(ctx: Ctx): void {
+  const { S, model } = ctx;
+  const [d, e] = S.path[S.year]!, when = S.year === 0 ? 'today' : `year ${S.year}`;
+  $('h-shift').textContent = S.year === 0 ? 'Where the levy comes from today' : `How the levy shifts by ${when}`;
+  const row = (label: Cell, a: Agg): Cell[] => {
+    const t0 = model.tax(a, 0, 0), t1 = model.tax(a, d, e);
+    return [label, count(a.n), share(a.land / a.value), musd(t0), share(t0 / model.levy), musd(t1), share(t1 / model.levy),
+      (t1 - t0 < 0 ? '−' : t1 - t0 > 5e4 ? '+' : '') + musd(Math.abs(t1 - t0)), pct(t1 / t0 - 1, 1)];
+  };
+  const rows = ctx.groups.map((g) => row([key(`var(${g.style.color})`), g.name], g.agg));
+  if (model.homes.n) rows.push(row('All homes', model.homes));
+  rows.push(row('Total', model.total));
+  const extra = model.homes.n ? 2 : 1;
+  const cap = when[0]!.toUpperCase() + when.slice(1);
+  table('shift', ['Class', 'Parcels', 'Land share', 'Today', 'Share', cap, 'Share', 'Shift', 'Change'], rows,
+    { cls: (i) => (i >= rows.length - extra ? 'total' : '') });
+}
+
+export function drawMethod(ctx: Ctx): void {
+  const { model, data } = ctx;
+  const t = model.typical, y = data.year;
+  const g = (k: string) => ctx.group(k);
+  const other = g('other'), sf = g('sf');
+  const exempt = data.total - model.total.n;
+  const items = [
+    `Total raised is held at ${musd(model.levy)}, the sum of net bills on the ${y} ${ctx.place} tax roll, and re-spread over ${y} assessments of ${count(model.total.n)} taxable parcels. "Today" is that levy at one rate on every dollar of value. Actual bills also differ by school district, credits and special charges, which this model leaves out.`,
+    'Each parcel pays rate × (land + building ÷ ratio), where the building is counted after the exemption. The exemption is the same dollar amount on every parcel of every class and any unused part is lost.',
+    'Because the exemption is per parcel, each condo unit gets its own while a 100-unit apartment building gets one. Condos also carry little assessed land, so they see some of the largest cuts.',
+    `The whole bill is treated as one tax. City, county, school and college levies are not modeled separately, and existing credits, exemptions and TIF districts are ignored. Tax-exempt property (${count(exempt)} parcels, including those with no assessed value) stays untaxed.`,
+    ...(model.homes.n ? [`The median-value home is the average of ${count(t.n)} homes between the 45th and 55th percentile of value (${k$(model.typicalRange[0])} to ${k$(model.typicalRange[1])}): about ${k$(t.land / t.n)} of land and ${k$(t.improvements / t.n)} of building. Individual homes differ, mostly by how much of their value is land.`] : []),
+    ...(sf && other ? [`At land only, single-family homes as a class pay ${pct(model.change(sf.agg, 1, 0))} and the median-value home pays ${pct(model.change(t, 1, 0))}. The gap has two causes: the median band includes some low-land condos, and mid-value single-family homes have lower land shares than both the cheapest and the most expensive ones. Vacant and other land pays ${pct(model.change(other.agg, 1, 0))}.`] : []),
+    'Land share is only loosely tied to home value. Much of the lowest fifth\'s cut comes from condos, which are a large share of that group. Read the quintiles as a mix of home types.',
+    'Classes come from the use_group column of the parcel table, which buckets assessor use codes. Commercial includes mixed-use buildings and manufacturing. Vacant & other includes parking lots, sites with no assessed building, farmland, and condo garage or storage units.',
+    'The map colors each property by the change in its modeled bill. Condo buildings are drawn as one shape, so they show the change for all their units together.',
+    `The levy counts only parcels matched to the ${y} tax roll, because unmatched parcels can carry a stale bill (a split parcel repeats its parent's). A few roll parcels have no assessor record and are left out.`,
+    'This is a snapshot. It assumes values, buildings and behavior stay the same. Home value is only a rough stand-in for income or wealth.',
+    'Wisconsin\'s constitution requires uniform property taxation, so a split rate would likely need a change in state law or the constitution. This page explores design, not legal authority.',
+    `Source: Strong Towns Madison lakehouse (${ctx.place} assessor and tax roll), the fact_parcels table for ${y}.`,
+  ];
+  $('method').replaceChildren(...items.map((x) => el('li', {}, x)));
+}

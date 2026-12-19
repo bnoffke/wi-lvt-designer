@@ -1,0 +1,113 @@
+// The TypeScript model against model.py, through tests/fixtures/model.json
+// (scripts/model_fixtures.py: a synthetic city and model.py's answers for it).
+import { describe, expect, it } from 'vitest';
+import { Agg } from '../src/model/agg';
+import { E_MAX, Model, quantile, type GroupDef, type PresetKey } from '../src/model/model';
+import { rollup } from '../src/model/rollup';
+import fixture from './fixtures/model.json';
+
+interface Fixture {
+  levy: number;
+  groups: Record<string, string>;
+  parcels: { group: string[]; land: number[]; impr: number[]; site: string[] };
+  typicalRange: [number, number];
+  quintileRanges: Array<[number, number]>;
+  counts: Record<string, number>;
+  changes: Array<Record<string, number>>;
+  rate: Array<{ d: number; e: number; rate: number }>;
+  presets: Record<PresetKey, Array<[number, number]>>;
+  sites: { d: number; e: number; rows: Array<{ site: string; today: number; plan: number }> };
+}
+
+const fx = fixture as unknown as Fixture;
+const HOME = new Set(['sf', 'condo', 'small']);
+const defs: GroupDef[] = Object.entries(fx.groups).map(([key, label]) => ({ key, label, home: HOME.has(key) }));
+const byLabel = new Map(defs.map((g, i) => [g.label, i]));
+const land = Float64Array.from(fx.parcels.land);
+const impr = Float64Array.from(fx.parcels.impr);
+const group = Uint8Array.from(fx.parcels.group, (l) => byLabel.get(l)!);
+const model = new Model({ levy: fx.levy, groups: defs, group, land, impr });
+
+const aggs: Record<string, Agg> = {
+  total: model.total, typical: model.typical,
+  ...Object.fromEntries(defs.map((g) => [g.key, model.group(g.key)!])),
+  ...Object.fromEntries(model.quintiles.map((q, i) => [`q${i + 1}`, q.agg])),
+};
+
+describe('model vs model.py', () => {
+  it('groups, typical band and quintiles', () => {
+    for (const [k, n] of Object.entries(fx.counts)) expect(aggs[k]!.n, k).toBe(n);
+    expect(model.typicalRange[0]).toBeCloseTo(fx.typicalRange[0], 6);
+    expect(model.typicalRange[1]).toBeCloseTo(fx.typicalRange[1], 6);
+    model.quintiles.forEach((q, i) => {
+      expect(q.lo).toBe(fx.quintileRanges[i]![0]);
+      expect(q.hi).toBe(fx.quintileRanges[i]![1]);
+    });
+  });
+
+  it('changes and rates at every test point', () => {
+    for (const row of fx.changes) {
+      for (const [k, v] of Object.entries(row)) {
+        if (k === 'd' || k === 'e') continue;
+        expect(model.change(aggs[k]!, row.d!, row.e!), `${k} @ ${row.d}, ${row.e}`).toBeCloseTo(v, 9);
+      }
+    }
+    for (const r of fx.rate) expect(model.rate(r.d, r.e) / r.rate).toBeCloseTo(1, 12);
+  });
+
+  it('presets', () => {
+    const p = model.presets();
+    for (const key of ['cushioned', 'ratio', 'exemption'] as PresetKey[]) {
+      expect(p[key].length, key).toBe(fx.presets[key].length);
+      p[key].forEach(([d, e], i) => {
+        expect(d, `${key}[${i}].d`).toBeCloseTo(fx.presets[key][i]![0], 6);
+        expect(e, `${key}[${i}].e`).toBeCloseTo(fx.presets[key][i]![1], 2);
+      });
+    }
+  });
+
+  it('site roll-up matches parcel bills', () => {
+    const ids = [...new Set(fx.parcels.site)];
+    const idx = new Map(ids.map((s, i) => [s, i]));
+    const key = Int32Array.from(fx.parcels.site, (s) => idx.get(s)!);
+    const r = rollup(model, land, impr, key, ids.length, fx.sites.d, fx.sites.e);
+    for (const row of fx.sites.rows) {
+      const k = idx.get(row.site)!;
+      expect(r.today[k]! / row.today).toBeCloseTo(1, 9);
+      expect(r.plan[k]! / row.plan).toBeCloseTo(1, 9);
+    }
+  });
+});
+
+describe('model properties', () => {
+  const points: Array<[number, number]> = [[0, 0], [0.3, 40_000], [0.75, 150_000], [0.99, E_MAX], [1, 0]];
+
+  it('is revenue neutral, and groups add up to the levy', () => {
+    for (const [d, e] of points) {
+      expect(model.tax(model.total, d, e) / fx.levy).toBeCloseTo(1, 12);
+      const sum = defs.reduce((s, g) => s + model.tax(model.group(g.key)!, d, e), 0);
+      expect(sum / fx.levy).toBeCloseTo(1, 9);
+      const key = new Int32Array(land.length);
+      const r = rollup(model, land, impr, key, 1, d, e);
+      expect(r.plan[0]! / fx.levy).toBeCloseTo(1, 9);
+      expect(r.today[0]! / fx.levy).toBeCloseTo(1, 9);
+    }
+  });
+
+  it('never exempts land, and loses an unused exemption', () => {
+    const a = new Agg(200_000, Float64Array.from([0, 20_000]));
+    expect(a.base(1, E_MAX)).toBe(200_000);
+    expect(a.base(1, 10_000)).toBe(210_000);
+  });
+
+  it('B(E) is exact between grid points', () => {
+    const a = new Agg(0, Float64Array.from([5_000, 12_345, 80_000]));
+    expect(a.b(7_000)).toBe(5_345 + 73_000);
+    expect(a.b(12_345)).toBe(80_000 - 12_345);
+  });
+
+  it('quantile interpolates like numpy', () => {
+    expect(quantile([1, 2, 3, 4], 0.5)).toBe(2.5);
+    expect(quantile([10, 20, 30], 0.45)).toBeCloseTo(19, 12);
+  });
+});

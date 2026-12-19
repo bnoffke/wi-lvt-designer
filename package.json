@@ -1,0 +1,24 @@
+{
+  "name": "wi-lvt-designer",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "fzstd": "0.1.1",
+    "hyparquet": "1.35.1",
+    "maplibre-gl": "6.22.0",
+    "pmtiles": "4.5.0"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2",
+    "vite": "8.4.4",
+    "vitest": "5.1.2"
+  }
+}

@@ -1,0 +1,27 @@
+// The parcel loader on the real web asset, when scripts/dev-assets.py has
+// written one (skipped in CI). Checks it against the Python reference numbers.
+import { asyncBufferFromFile } from 'hyparquet';
+import { describe, expect, it } from 'vitest';
+import { orderLabels, styleFor } from '../src/config/groups';
+import { readColumns } from '../src/data/assets';
+import { PARCEL_COLUMNS, parcelsFromColumns } from '../src/data/lvt';
+import { Model } from '../src/model/model';
+
+const path = new URL('../public/dev-assets/fact_parcels.parquet', import.meta.url).pathname;
+const file = await asyncBufferFromFile(path).catch(() => null);
+
+describe.skipIf(!file)('fact_parcels web asset', () => {
+  it('loads taxable parcels and the 2026 levy', async () => {
+    const c = await readColumns(file!, PARCEL_COLUMNS);
+    const d = parcelsFromColumns(c.n, c.col);
+    expect(d.year).toBe(2026);
+    expect(d.land.length).toBe(78_687);
+    expect(d.levy / 1e6).toBeCloseTo(945.98, 1);
+    expect(d.labels).toEqual(orderLabels(d.labels));
+    const styles = d.labels.map((l, i) => styleFor(l, i));
+    const m = new Model({ levy: d.levy, groups: styles.map((s, i) => ({ key: s.key, label: d.labels[i]!, home: s.home })), group: d.group, land: d.land, impr: d.impr });
+    expect(m.change(m.group('apt')!, 1, 0)).toBeCloseTo(-0.601, 3);
+    expect(m.change(m.typical, 1, 0)).toBeCloseTo(0.2142, 3);
+    expect(m.typicalRange).toEqual([415_600, 451_100]);
+  });
+});

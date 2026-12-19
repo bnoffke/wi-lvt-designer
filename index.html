@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Split-rate property tax designer · Wisconsin</title>
+  <meta name="description" content="Design a multi-year path from today's property tax to a land-only tax and see who pays, parcel by parcel." />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="preconnect" href="https://storage.googleapis.com" crossorigin />
+  <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin />
+</head>
+<body>
+<main class="page">
+  <header class="brand card">
+    <div class="brand-row">
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+        <rect x="1" y="22" width="30" height="9" rx="2.5" fill="var(--zia)" />
+        <rect x="6" y="9" width="9" height="13" rx="1.5" fill="var(--lake-600)" opacity="0.55" />
+        <rect x="17" y="3" width="9" height="19" rx="1.5" fill="var(--lake-600)" opacity="0.3" />
+      </svg>
+      <div>
+        <h1>Split-rate property tax designer</h1>
+        <p class="where" id="where">Wisconsin</p>
+      </div>
+    </div>
+    <p class="lede">Wisconsin taxes land and buildings at the same rate. This page explores taxing
+      <strong>buildings less and land more</strong> while raising the same total, and lays out a multi-year path to taxing land only.</p>
+    <dl class="levers">
+      <div><dt>Ratio</dt><dd>Building rate to land rate. At 1:4, a dollar of land is taxed at four times the rate of a dollar of building.</dd></div>
+      <div><dt>Building exemption</dt><dd>The first dollars of building value on every parcel, untaxed. It never reduces the tax on land.</dd></div>
+    </dl>
+  </header>
+
+  <div class="status card" id="status" role="status" aria-live="polite"></div>
+
+  <div id="app" hidden>
+  <section class="controls card" aria-label="Plan controls">
+    <div class="ctl"><span class="ctl-label" id="lab-h">Transition</span><div class="seg" id="horizon" role="group" aria-labelledby="lab-h"></div></div>
+    <div class="ctl"><label class="ctl-label" for="preset">Path</label>
+      <select id="preset">
+        <option value="cushioned">Cushion homeowners</option>
+        <option value="ratio">Ratio only</option>
+        <option value="exemption">Exemption first</option>
+        <option value="custom" disabled>Custom</option>
+      </select></div>
+    <div class="ctl"><label class="ctl-label" for="lens">Grid shows</label><select id="lens"></select></div>
+    <div class="ctl grow"><label class="ctl-label" for="year" id="yearlab"></label>
+      <div class="scrub"><button id="play" type="button" class="icon" aria-label="Play through the years">▶</button><input id="year" type="range" min="0" step="1" /></div></div>
+    <button id="reset" type="button" class="quiet">Reset path</button>
+  </section>
+  <p class="note" id="preset-note"></p>
+
+  <section class="card" aria-labelledby="h-matrix">
+    <h2 id="h-matrix"></h2>
+    <p class="sub">Change in tax from today at every combination of ratio and exemption. Drag a numbered dot to move that year, or select a year and type exact values. Arrow keys also work.</p>
+    <form class="editor" id="editor" novalidate>
+      <strong id="ed-year"></strong>
+      <label for="ed-ratio">Ratio <span class="field"><span aria-hidden="true">1 :</span><input id="ed-ratio" type="text" inputmode="decimal" autocomplete="off" aria-describedby="ed-msg" aria-label="Land portion of the ratio, 1 to 100" /></span></label>
+      <label for="ed-ex">Building exemption <span class="field"><span aria-hidden="true">$</span><input id="ed-ex" type="text" inputmode="numeric" autocomplete="off" aria-describedby="ed-msg" aria-label="Building exemption in dollars, 0 to 300,000" /></span></label>
+      <span class="ed-msg" id="ed-msg" role="status"></span>
+    </form>
+    <div class="scale" aria-hidden="true"><span>−60%</span><span class="ramp"></span><span>+60%</span><span class="scale-note">pays less · no change · pays more</span></div>
+    <div id="matrix" class="plot"></div>
+    <details><summary>Table</summary><div class="scroll" id="matrix-table"></div></details>
+  </section>
+
+  <section aria-label="Selected year">
+    <h2 id="h-year"></h2>
+    <p class="sub" id="year-sub"></p>
+    <div class="tiles" id="tiles"></div>
+  </section>
+
+  <section class="card map-card" aria-labelledby="h-map">
+    <div class="map-head">
+      <div>
+        <h2 id="h-map"></h2>
+        <p class="sub" id="map-sub">Change in each property's tax from today. Zoomed out, area plans show the change for all their parcels.</p>
+      </div>
+      <div class="map-tools">
+        <div class="search" id="search"></div>
+        <div class="seg" id="unit" role="group" aria-label="Map shows">
+          <button type="button" data-unit="pct">% change</button><button type="button" data-unit="usd">$ change</button>
+        </div>
+      </div>
+    </div>
+    <div class="map-wrap">
+      <div id="map" role="region" aria-label="Map of tax change by property"></div>
+      <div class="legend card" id="legend"></div>
+      <div class="map-status" id="map-status" hidden></div>
+    </div>
+    <div class="picked" id="picked" hidden></div>
+  </section>
+
+  <div class="two">
+  <section class="card" aria-labelledby="h-lines">
+    <h2 id="h-lines">Change in tax over the transition</h2>
+    <p class="sub">Percent change from today, by year</p>
+    <div class="legend-row" id="lines-legend"></div>
+    <div id="lines" class="plot"></div>
+    <details><summary>Table</summary><div class="scroll" id="lines-table"></div></details>
+  </section>
+  <section class="card" aria-labelledby="h-pays">
+    <h2 id="h-pays">Who pays</h2>
+    <p class="sub">Share of the total levy by property class, by year</p>
+    <div class="legend-row" id="pays-legend"></div>
+    <div id="pays" class="plot"></div>
+    <details><summary>Shares by year</summary><div class="scroll" id="pays-table"></div></details>
+  </section>
+  </div>
+
+  <section class="card" aria-labelledby="h-shift">
+    <h2 id="h-shift"></h2>
+    <p class="sub">Every path raises the same total, so cuts for one class are paid by another.</p>
+    <div class="scroll" id="shift"></div>
+  </section>
+
+  <section class="card" aria-labelledby="h-quint">
+    <h2 id="h-quint"></h2>
+    <p class="sub" id="quint-sub"></p>
+    <div id="quint" class="plot"></div>
+    <p class="read" id="quint-read"></p>
+    <div class="scroll" id="quint-table"></div>
+  </section>
+
+  <section class="method">
+    <h2>How this works, and its limits</h2>
+    <ul id="method"></ul>
+  </section>
+  </div>
+</main>
+<div id="tip" role="status" aria-live="polite" hidden></div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

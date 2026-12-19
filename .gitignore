@@ -221,3 +221,17 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local parcel extract and QA screenshots
+/data/
+/screenshots/
+
+# Vite app
+node_modules/
+dist/
+public/dev-assets/
+qa/out/
+qa/.profile*/
+
+# Generated charts (scripts/land_share_scatter.py)
+/charts/

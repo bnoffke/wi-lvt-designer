@@ -1,0 +1,338 @@
+// The map card: % / $ toggle, legend, address search, the selected property,
+// and recoloring the map when the selected year's (ratio, exemption) changes.
+//
+// A recolor is: roll parcel bills up to sites and areas (~1 ms), push them as
+// feature-state (~15 ms for ~65k sites), then MapLibre applies the states and
+// repaints (~150-300 ms). While a path dot is dragged the map waits for release.
+import { readColumns, remote, strs } from '../data/assets';
+import { loadAddresses, searchAddresses, type AddressIndex } from '../data/lvt';
+import { asset, type Manifest } from '../data/manifest';
+import { divergingStops, niceCeil } from '../map/colors';
+import type { AreaShape, Hover, MapView } from '../map/map';
+import { rollup, type Rollup } from '../model/rollup';
+import { MAXABS, type Ctx, type Unit } from '../state';
+import { $, el, table } from './dom';
+import { dusd, exText, pct, ratioText, usd } from './format';
+import { hideTip, showTip } from './tip';
+
+export interface MapCard {
+  /** Call after every state change; recolors only when the year's point moved. */
+  update(): void;
+}
+
+export interface Perf {
+  /** Last recolor: roll-up + feature-state push, ms. */
+  recolorMs: number;
+  /** Last recolor until the map was idle again, ms. */
+  recolorIdleMs: number;
+  recolors: number;
+  mapReadyMs: number;
+  /** The MapLibre map once loaded (QA scripts). */
+  map?: unknown;
+}
+
+export const perf: Perf = { recolorMs: NaN, recolorIdleMs: NaN, recolors: 0, mapReadyMs: NaN };
+
+export function mountMapCard(ctx: Ctx, manifest: Manifest, onState: () => void): MapCard {
+  const { data, model, S } = ctx;
+  const status = $('map-status');
+  let view: MapView | null = null;
+  let applied = '';
+  let timer = 0;
+  let addresses: AddressIndex | null = null;
+  let siteAddr: Map<string, string> | null = null;
+
+  const siteBufs: Rollup = { n: data.siteIds.length, today: new Float64Array(data.siteIds.length), plan: new Float64Array(data.siteIds.length) };
+  const areaBufs: Rollup = { n: data.areaNames.length, today: new Float64Array(data.areaNames.length), plan: new Float64Array(data.areaNames.length) };
+  const siteIndex = new Map(data.siteIds.map((s, i) => [s, i]));
+  const areaIndex = new Map(data.areaNames.map((s, i) => [s, i]));
+
+  // The $ scale is fixed for the whole page (the 75th percentile of changes at
+  // land only, where they are largest), so colors compare across years.
+  const landOnly = rollup(model, data.land, data.impr, data.site, data.siteIds.length, 1, 0);
+  const usdMax = (() => {
+    const dv: number[] = [];
+    for (let i = 0; i < landOnly.n; i++) if (landOnly.today[i]! > 0) dv.push(Math.abs(landOnly.plan[i]! - landOnly.today[i]!));
+    dv.sort((a, b) => a - b);
+    return niceCeil(dv[Math.floor(dv.length * 0.75)] ?? 1000);
+  })();
+
+  // ---- unit toggle and legend ---------------------------------------------
+  const unitButtons = [...document.querySelectorAll<HTMLButtonElement>('#unit button')];
+  unitButtons.forEach((b) => b.addEventListener('click', () => {
+    S.unit = b.dataset.unit as Unit;
+    paint();
+    onState();
+  }));
+
+  function legend() {
+    const max = S.unit === 'pct' ? MAXABS : usdMax;
+    const stops = divergingStops(max);
+    const grad = `linear-gradient(90deg, ${stops.map(([, c], i) => `${c} ${(i / (stops.length - 1)) * 100}%`).join(', ')})`;
+    const f = (v: number) => (S.unit === 'pct' ? pct(v) : dusd(v));
+    const [d, e] = S.path[S.year]!;
+    $('legend').replaceChildren(
+      el('div', { class: 't' }, S.unit === 'pct' ? 'Change in tax' : 'Change in tax, dollars a year'),
+      el('div', { class: 'bar', style: `background:${grad}` }),
+      el('div', { class: 'ticks' }, el('span', {}, f(-max)), el('span', {}, 'no change'), el('span', {}, f(max) + '+')),
+      el('div', { class: 'keys' }, el('span', {}, el('i', { style: 'background:#d3d8dd' }), 'Exempt'), el('span', {}, `${ratioText(d)}, ${exText(e)}`)),
+    );
+  }
+
+  function paint() {
+    unitButtons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.unit === S.unit)));
+    legend();
+    view?.paint(S.unit === 'pct' ? 'c' : 'u', S.unit === 'pct' ? MAXABS : usdMax);
+  }
+
+  // ---- recolor ---------------------------------------------------------------
+  function recolor() {
+    timer = 0;
+    if (!view) return;
+    const [d, e] = S.path[S.year]!;
+    const k = `${d}|${e}`;
+    if (k === applied) return;
+    applied = k;
+    const t0 = performance.now();
+    rollup(model, data.land, data.impr, data.site, siteBufs.n, d, e, siteBufs);
+    rollup(model, data.land, data.impr, data.area, areaBufs.n, d, e, areaBufs);
+    push('sites', data.siteIds, siteBufs);
+    push('areas', data.areaNames, areaBufs);
+    perf.recolorMs = performance.now() - t0;
+    perf.recolors++;
+    void view.idle().then(() => {
+      perf.recolorIdleMs = performance.now() - t0;
+      if (!timer && applied === k) status.hidden = true;
+    });
+    legend();
+    picked();
+  }
+
+  const cBuf = new Float64Array(Math.max(siteBufs.n, areaBufs.n));
+  const uBuf = new Float64Array(cBuf.length);
+  function push(source: 'sites' | 'areas', ids: string[], r: Rollup) {
+    for (let i = 0; i < r.n; i++) {
+      const t = r.today[i]!;
+      cBuf[i] = t > 0 ? r.plan[i]! / t - 1 : NaN;
+      uBuf[i] = r.plan[i]! - t;
+    }
+    view!.setStates(source, ids, cBuf.subarray(0, r.n), uBuf.subarray(0, r.n));
+  }
+
+  // Applying ~65k feature-states costs MapLibre ~150-300 ms of main-thread time
+  // whatever the zoom (it walks every cached tile), so while a dot is dragged
+  // the map waits and recolors once on release; the matrix and charts stay live.
+  function schedule() {
+    if (!view || timer) return;
+    const [d, e] = S.path[S.year]!;
+    if (`${d}|${e}` === applied) return;
+    if (ctx.dragging()) {
+      status.hidden = false;
+      status.replaceChildren('Release to update the map');
+      return;
+    }
+    status.hidden = false;
+    status.replaceChildren(el('span', { class: 'spinner' }), 'Updating the map…');
+    timer = requestAnimationFrame(recolor);
+  }
+
+  // ---- hover --------------------------------------------------------------
+  function siteBills(i: number) {
+    return { today: siteBufs.today[i]!, plan: siteBufs.plan[i]! };
+  }
+
+  function onHover(h: Hover | null, x: number, y: number) {
+    if (!h) return hideTip();
+    const yr = S.year === 0 ? 'Today' : `Year ${S.year}`;
+    if (h.kind === 'area') {
+      const i = areaIndex.get(h.name);
+      if (i === undefined) return hideTip();
+      const t = areaBufs.today[i]!, p = areaBufs.plan[i]!;
+      return showTip(x, y, h.name, [[pct(p / t - 1, 1), `all parcels, ${yr.toLowerCase()}`], [dusd(p - t), 'a year in total']]);
+    }
+    const i = siteIndex.get(h.id);
+    const title = siteAddr?.get(h.id) ?? 'Property';
+    if (i === undefined) return showTip(x, y, title, [['Exempt', 'or no assessed value']]);
+    const { today, plan } = siteBills(i);
+    showTip(x, y, title, [[pct(plan / today - 1, 1), `${yr.toLowerCase()} vs today`], [usd(plan), `a year, from ${usd(today)}`], ['', groupName(i)]]);
+  }
+
+  // A site's group: its first parcel's (condo buildings are all Condo).
+  const siteGroup = new Int16Array(data.siteIds.length).fill(-1);
+  for (let k = 0; k < data.site.length; k++) if (siteGroup[data.site[k]!]! < 0) siteGroup[data.site[k]!] = data.group[k]!;
+  const groupName = (site: number) => ctx.groups[siteGroup[site]!]?.name ?? '';
+
+  // ---- selected property ---------------------------------------------------
+  function picked() {
+    const host = $('picked');
+    const i = S.sel ? siteIndex.get(S.sel) : undefined;
+    if (!S.sel) { host.hidden = true; return; }
+    host.hidden = false;
+    const title = siteAddr?.get(S.sel) ?? `Property ${S.sel}`;
+    const clear = el('button', { type: 'button', class: 'quiet' }, 'Clear');
+    clear.addEventListener('click', () => select(null));
+    if (i === undefined) {
+      host.replaceChildren(el('div', { class: 'head' }, el('b', {}, title), el('span', {}, 'Exempt, or no assessed value'), clear));
+      return;
+    }
+    const parcels: number[] = [];
+    for (let k = 0; k < data.site.length; k++) if (data.site[k] === i) parcels.push(k);
+    const bill = (d: number, e: number) => {
+      const r = model.rate(d, e);
+      let s = 0;
+      for (const k of parcels) { const b = data.impr[k]!; s += r * (data.land[k]! + (1 - d) * (b > e ? b - e : 0)); }
+      return s;
+    };
+    const today = bill(0, 0);
+    const bills = S.path.map(([d, e]) => bill(d, e));
+    const now = bills[S.year]!;
+    const land = parcels.reduce((s, k) => s + data.land[k]!, 0), impr = parcels.reduce((s, k) => s + data.impr[k]!, 0);
+    host.replaceChildren(
+      el('div', { class: 'head' },
+        el('b', {}, title),
+        el('span', {}, `${groupName(i)}${parcels.length > 1 ? ` · ${parcels.length} parcels` : ''} · land ${usd(land)}, buildings ${usd(impr)}`),
+        clear),
+      el('div', { class: 'scroll', id: 'picked-table' }),
+    );
+    table('picked-table', ['', ...S.path.map((_, y) => (y === 0 ? 'Today' : String(y)))], [
+      ['Tax', ...bills.map((b) => usd(b))],
+      ['Change', ...bills.map((b) => (b === today ? '' : `${pct(b / today - 1)}`))],
+    ]);
+    const tr = host.querySelectorAll('tr');
+    tr.forEach((row) => row.children[S.year + 1]?.classList.add('sel-col'));
+    host.querySelector('.head span')!.append(` · ${S.year === 0 ? 'today' : `year ${S.year}`}: ${usd(now)} (${pct(now / today - 1, 1)})`);
+  }
+
+  function select(siteId: string | null, lngLat?: [number, number] | null) {
+    S.sel = siteId;
+    view?.select(siteId, lngLat);
+    picked();
+    onState();
+  }
+
+  // ---- search ----------------------------------------------------------------
+  const ensureAddresses = async () => {
+    if (addresses) return addresses;
+    addresses = await loadAddresses(manifest);
+    siteAddr = new Map();
+    addresses.siteId.forEach((s, k) => { if (!siteAddr!.has(s)) siteAddr!.set(s, addresses!.addr[k]!); });
+    return addresses;
+  };
+  mountSearch($('search'), ensureAddresses, (k) => {
+    const a = addresses!;
+    select(a.siteId[k]!, a.lngLat[k]);
+  });
+
+  // ---- boot -------------------------------------------------------------------
+  status.hidden = false;
+  status.replaceChildren(el('span', { class: 'spinner' }), 'Loading the map…');
+  legend();
+  $('h-map').textContent = `Who pays more, property by property`;
+  const t0 = performance.now();
+  void (async () => {
+    try {
+      const [{ createMapView }, areas] = await Promise.all([import('../map/map'), loadAreas(manifest)]);
+      view = await createMapView($('map'), manifest.layers.sites.url, areas, {
+        hover: onHover,
+        click: (id) => select(id),
+      });
+      perf.map = view.raw;
+      paint();
+      recolor();
+      if (S.sel) {
+        view.select(S.sel);
+        void ensureAddresses().then(() => {
+          const k = addresses!.siteId.indexOf(S.sel!);
+          if (k >= 0) view!.select(S.sel, addresses!.lngLat[k]);
+          picked();
+        });
+      }
+      await view.idle();
+      perf.mapReadyMs = performance.now() - t0;
+      status.hidden = true;
+      // Addresses for tooltips, once the map is up.
+      void ensureAddresses().then(() => picked()).catch(() => undefined);
+    } catch (e) {
+      console.error(e);
+      status.replaceChildren(`The map could not load: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  })();
+  addEventListener('resize', () => view?.resize());
+
+  return {
+    update() {
+      schedule();
+      legend();
+      if (S.sel) picked();
+    },
+  };
+}
+
+async function loadAreas(m: Manifest): Promise<AreaShape[]> {
+  const a = asset(m, 'fact_area_plans');
+  if (!a) return [];
+  const c = await readColumns(await remote(a), ['area_plan_name', 'geom_4326_geojson']);
+  const names = strs(c.col('area_plan_name'), c.n), geo = c.col('geom_4326_geojson');
+  const out: AreaShape[] = [];
+  for (let i = 0; i < c.n; i++) {
+    const raw = geo?.[i];
+    const g = (typeof raw === 'string' ? JSON.parse(raw) : raw) as GeoJSON.Geometry | null;
+    if (names[i] && g && typeof g === 'object' && 'type' in g) out.push({ name: names[i]!, geometry: g });
+  }
+  return out;
+}
+
+function mountSearch(host: HTMLElement, load: () => Promise<AddressIndex>, onPick: (k: number) => void) {
+  let idx: AddressIndex | null = null;
+  let hits: number[] = [];
+  let active = -1;
+  const input = el('input', {
+    type: 'search', placeholder: 'Find an address…', 'aria-label': 'Find an address',
+    autocomplete: 'off', role: 'combobox', 'aria-expanded': 'false', 'aria-controls': 'search-results',
+  });
+  const list = el('ul', { class: 'search-results card', id: 'search-results', role: 'listbox' });
+  list.hidden = true;
+  const icon = el('span');
+  icon.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
+  host.append(icon, input, list);
+
+  const render = () => {
+    list.replaceChildren();
+    const q = input.value.trim();
+    if (q.length < 2) { list.hidden = true; input.setAttribute('aria-expanded', 'false'); return; }
+    if (!idx) list.append(el('li', { class: 'empty' }, 'Loading addresses…'));
+    else if (!hits.length) list.append(el('li', { class: 'empty' }, 'No addresses found.'));
+    else hits.forEach((k, i) => {
+      const li = el('li', { role: 'option', id: `sr-${i}`, 'aria-selected': String(i === active) }, idx!.addr[k]!);
+      li.addEventListener('mousedown', (e) => { e.preventDefault(); pick(i); });
+      list.append(li);
+    });
+    list.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+    input.setAttribute('aria-activedescendant', active >= 0 ? `sr-${active}` : '');
+  };
+  const pick = (i: number) => {
+    const k = hits[i];
+    if (k === undefined || !idx) return;
+    input.value = idx.addr[k]!;
+    list.hidden = true;
+    input.blur();
+    onPick(k);
+  };
+  const refresh = async () => {
+    try { idx ??= await load(); } catch (e) { console.error(e); }
+    hits = idx ? searchAddresses(idx, input.value) : [];
+    active = hits.length ? 0 : -1;
+    render();
+  };
+  let t = 0;
+  input.addEventListener('focus', () => { void load().then((x) => { idx = x; }).catch(() => undefined); });
+  input.addEventListener('input', () => { clearTimeout(t); render(); t = window.setTimeout(() => void refresh(), 120); });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') { active = Math.min(hits.length - 1, active + 1); render(); e.preventDefault(); }
+    else if (e.key === 'ArrowUp') { active = Math.max(0, active - 1); render(); e.preventDefault(); }
+    else if (e.key === 'Enter') { e.preventDefault(); pick(active); }
+    else if (e.key === 'Escape') { list.hidden = true; input.blur(); }
+  });
+  input.addEventListener('blur', () => setTimeout(() => { list.hidden = true; }, 100));
+}
