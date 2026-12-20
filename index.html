@@ -37,6 +37,7 @@
   <div id="app" hidden>
   <section class="controls card" aria-label="Plan controls">
     <div class="ctl"><label class="ctl-label" for="lens">Grid shows</label><select id="lens"></select></div>
+    <div class="ctl" id="prop-ctl" hidden><label class="ctl-label" for="prop-q">Property</label><div class="search" id="prop-search"></div></div>
     <div class="ctl grow"><label class="ctl-label" for="phase" id="phaselab"></label>
       <div class="scrub"><button id="play" type="button" class="icon" aria-label="Play through the phases">▶</button><input id="phase" type="range" min="0" step="1" /></div></div>
     <button id="add" type="button" class="quiet">+ Add phase</button>
@@ -55,6 +56,7 @@
       <button id="remove" type="button" class="quiet">Remove phase</button>
       <span class="ed-msg" id="ed-msg" role="status"></span>
     </form>
+    <p class="prop-note" id="prop-note" hidden></p>
     <div class="legend-row" id="zero-legend"></div>
     <div class="scale" aria-hidden="true"><span>−60%</span><span class="ramp"></span><span>+60%</span><span class="scale-note">pays less · no change · pays more</span></div>
     <div id="matrix" class="plot"></div>

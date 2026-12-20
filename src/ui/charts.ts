@@ -3,13 +3,17 @@ import type { Agg } from '../model/agg';
 import { phaseName, type Ctx } from '../state';
 import { $, css, el, key, sv, table } from './dom';
 import { dusd, exText, k$, pct, ratioText, share, usd } from './format';
+import { shownProperty } from './sections';
 import { keyTip, type TipRow } from './tip';
 
-interface Series { name: string; agg: Agg; color: string }
+interface Series { name: string; agg: Agg; color: string; width?: number }
 
+/** The property lens's parcel leads in ink, and the median-value home steps back to grey. */
 function series(ctx: Ctx): Series[] {
   const out: Series[] = [];
-  if (ctx.model.homes.n) out.push({ name: 'Median-value home', agg: ctx.model.typical, color: '--ink' });
+  const sp = shownProperty(ctx);
+  if (sp) out.push({ name: 'This property', agg: sp.agg, color: '--ink', width: 3 });
+  if (ctx.model.homes.n) out.push({ name: 'Median-value home', agg: ctx.model.typical, color: sp ? '--ink-3' : '--ink' });
   for (const g of ctx.groups) if (g.style.line) out.push({ name: g.name, agg: g.agg, color: g.style.color });
   return out;
 }
@@ -73,15 +77,16 @@ export function drawLines(ctx: Ctx): void {
   for (let k = 1; k < ends.length; k++) ends[k]!.y = Math.max(ends[k]!.y, ends[k - 1]!.y + 14);
   SERIES.forEach((x, i) => {
     const c = css(x.color);
-    s.append(sv('path', { d: vals[i]!.map((v, k) => `${k ? 'L' : 'M'}${X(k)},${Y(v)}`).join(''), fill: 'none', stroke: c, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+    s.append(sv('path', { d: vals[i]!.map((v, k) => `${k ? 'L' : 'M'}${X(k)},${Y(v)}`).join(''), fill: 'none', stroke: c, 'stroke-width': x.width ?? 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
     s.append(sv('circle', { cx: X(S.phase), cy: Y(vals[i]![S.phase]!), r: 5, fill: c, stroke: css('--surface'), 'stroke-width': 2 }));
   });
   ends.forEach((o) => s.append(sv('text', { x: X(n) + 10, y: o.y + 4 }, `${o.name.replace('Median-value', 'Median')} ${pct(vals[o.i]![n]!)}`)));
   xPhases(ctx, s, X, m.t + h + 20, n, W);
   phaseHits(ctx, s, 'lines', n, X, n ? w / n : w, m, h, (i) => SERIES.map((x, k) => [pct(vals[k]![i]!, 1), x.name, css(x.color)] as TipRow));
   host.replaceChildren(s);
-  $('lines-legend').replaceChildren(...SERIES.map((x) => el('span', {}, key(`var(${x.color})`, true), x.name)));
-  const cols: Array<[string, Agg]> = [...(model.homes.n ? [['Median-value home', model.typical] as [string, Agg]] : []), ...ctx.groups.map((g) => [g.name, g.agg] as [string, Agg])];
+  const sp = shownProperty(ctx);
+  $('lines-legend').replaceChildren(...SERIES.map((x) => el('span', {}, key(`var(${x.color})`, true), x.name === 'This property' && sp ? `This property (${sp.p.addr})` : x.name)));
+  const cols: Array<[string, Agg]> = [...(sp ? [['This property', sp.agg] as [string, Agg]] : []), ...(model.homes.n ? [['Median-value home', model.typical] as [string, Agg]] : []), ...ctx.groups.map((g) => [g.name, g.agg] as [string, Agg])];
   table('lines-table', ['Phase', 'Ratio', 'Exemption', ...cols.map((c) => c[0])],
     S.path.map(([d, e], i) => [i ? String(i) : 'Today', ratioText(d), exText(e), ...cols.map((c) => pct(model.change(c[1], d, e), 1))]),
     { cls: (i) => (i === S.phase ? 'sel' : '') });
@@ -134,7 +139,13 @@ export function drawQuint(ctx: Ctx): void {
   const q = model.quintiles.map((x) => ({
     ...x, c: model.change(x.agg, d, e), t0: model.tax(x.agg, 0, 0) / x.agg.n, t1: model.tax(x.agg, d, e) / x.agg.n, v: x.agg.value / x.agg.n,
   }));
-  const R = Math.max(0.4, Math.ceil(Math.max(...q.map((x) => Math.abs(x.c))) * 10) / 10);
+  // A home picked as the grid's property is marked on its fifth's row.
+  const sp = shownProperty(ctx);
+  const mine = sp && ctx.groups[ctx.data.group[sp.p.k]!]?.style.home ? (() => {
+    const v = sp.agg.value, i = Math.max(0, q.findIndex((x, k) => k === 4 || v <= x.hi));
+    return { i, c: model.change(sp.agg, d, e), t0: model.tax(sp.agg, 0, 0), t1: model.tax(sp.agg, d, e) };
+  })() : null;
+  const R = Math.max(0.4, Math.ceil(Math.max(...q.map((x) => Math.abs(x.c)), Math.abs(mine?.c ?? 0)) * 10) / 10);
   const m = { l: small ? 104 : 190, r: 20, t: 8, b: 28 }, w = W - m.l - m.r, rowH = 40, h = rowH * 5;
   const X = (v: number) => m.l + ((v + R) / (2 * R)) * w;
   const s = sv('svg', { width: W, height: m.t + h + m.b, role: 'group', 'aria-label': 'Bars of tax change by home value quintile' });
@@ -160,9 +171,14 @@ export function drawQuint(ctx: Ctx): void {
       class: 'strong', x: x1 + (inside ? -dir * 8 : dir * 8), y: cy + 4, 'text-anchor': up !== inside ? 'start' : 'end',
       style: inside ? 'fill:#fff' : '',
     }, lab));
-    const hit = sv('rect', { x: 0, y: m.t + i * rowH, width: W, height: rowH, fill: 'transparent', tabindex: 0, style: 'outline-offset:-2px', 'aria-label': `${QN[i]}: ${pct(x.c, 1)}` });
+    const here = mine?.i === i;
+    if (here) {
+      s.append(sv('circle', { cx: X(mine!.c), cy, r: 6, fill: css('--ink'), stroke: css('--surface'), 'stroke-width': 2.5, 'pointer-events': 'none' }));
+    }
+    const hit = sv('rect', { x: 0, y: m.t + i * rowH, width: W, height: rowH, fill: 'transparent', tabindex: 0, style: 'outline-offset:-2px', 'aria-label': `${QN[i]}: ${pct(x.c, 1)}${here ? `; this property ${pct(mine!.c, 1)}` : ''}` });
     keyTip(hit, `${QN[i]} · ${rangeText(x.lo, x.hi, i)}`, () => [
       [pct(x.c, 1), 'change in average bill'], [usd(x.t1), `average bill, was ${usd(x.t0)}`], [share(x.condoShare), 'are condos'],
+      ...(here ? [[pct(mine!.c, 1), `this property (●), ${usd(mine!.t1)} a year`, css('--ink')] as TipRow] : []),
     ]);
     s.append(hit);
   });
@@ -171,6 +187,10 @@ export function drawQuint(ctx: Ctx): void {
   $('quint-read').textContent = S.phase === 0
     ? `Today every home pays the same effective rate, ${pc(eff0(q[0]!))} of value.`
     : `The lowest-value fifth pays ${pc(eff(q[0]!))} of value and the highest pays ${pc(eff(q[4]!))}. Today both pay ${pc(eff0(q[0]!))}.`;
+  if (mine && sp) {
+    $('quint-read').textContent += ` ${sp.p.addr} (●) is in the ${QN[mine.i]!.replace(' fifth', '').toLowerCase()} fifth`
+      + (S.phase === 0 ? '.' : ` and pays ${pct(mine.c, 1)}, against ${pct(q[mine.i]!.c, 1)} for its fifth on average.`);
+  }
   table('quint-table', ['Homes by value', 'Value range', 'Condos', 'Land share', 'Avg bill today', S.phase === 0 ? 'Avg bill' : `Avg bill, phase ${S.phase}`, 'Change', 'Effective rate'],
     q.map((x, i) => [QN[i]!, rangeText(x.lo, x.hi, i), Math.round(x.condoShare * 100) + '%', Math.round((x.agg.land / x.agg.value) * 100) + '%',
       usd(x.t0), usd(x.t1), `${dusd(x.t1 - x.t0) || '$0'} (${pct(x.c, 1)})`, pc(eff(x))]));

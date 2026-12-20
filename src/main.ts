@@ -2,14 +2,15 @@
 // page; the map loads in its own chunk behind it.
 import './theme.css';
 import { orderLabels, styleFor } from './config/groups';
-import { loadParcels, type ParcelData } from './data/lvt';
+import { loadAddresses, loadParcels, type ParcelData } from './data/lvt';
+import { findProperty, propertyAt, type Property } from './data/property';
 import { fetchManifest } from './data/manifest';
 import { E_MAX, Model } from './model/model';
-import { clampPt, MAX_PHASES, phaseName, readHash, writeHash, type Ctx, type Group, type Lens, type State } from './state';
+import { clampPt, MAX_PHASES, phaseName, PROP, readHash, writeHash, type Ctx, type Group, type Lens, type State } from './state';
 import { drawLines, drawPays, drawQuint } from './ui/charts';
 import { $, $input, el } from './ui/dom';
 import { usd } from './ui/format';
-import { mountMapCard, perf, type MapCard } from './ui/mapcard';
+import { mountMapCard, mountSearch, perf, type MapCard } from './ui/mapcard';
 import { bindDrag, drawMatrix, isDragging, matrixTable, resetHeatmap, suggestNext } from './ui/matrix';
 import { drawMethod, drawShift, drawTiles } from './ui/sections';
 import { hideTip } from './ui/tip';
@@ -22,7 +23,7 @@ function setStatus(text: string, error = false) {
   s.replaceChildren(...(text ? [el('span', { class: 'spinner' }), text] : []));
 }
 
-function buildContext(data: ParcelData): Omit<Ctx, 'S' | 'update' | 'setPhase' | 'movePoint' | 'addPoint' | 'stopPlay' | 'dragging'> {
+function buildContext(data: ParcelData): Omit<Ctx, 'S' | 'lens' | 'prop' | 'update' | 'setPhase' | 'movePoint' | 'addPoint' | 'stopPlay' | 'dragging'> {
   const labels = orderLabels(data.labels);
   const styles = labels.map((l, i) => styleFor(l, i));
   const model = new Model({
@@ -54,8 +55,63 @@ async function boot() {
   const lensKeys = base.lenses.map((l) => l.key);
   const S: State = readHash(location.hash, lensKeys);
   const last = () => S.path.length - 1;
+
+  // ---- the property lens ---------------------------------------------------------
+  // The parcel id in the URL is looked up in the address index, which loads on
+  // demand; until then the grid says it is finding the property.
+  const prop: Ctx['prop'] & { pid: string | null } = { pid: null, loading: false, p: null, missing: false };
+  let propLens: Lens | null = null, propReq = 0;
+  const lensOf = (): Lens | null => {
+    if (S.lens !== PROP) return base.lenses.find((l) => l.key === S.lens) ?? base.lenses[0]!;
+    const p = prop.p;
+    if (!p?.agg) return null;
+    if (propLens?.key !== `${PROP}:${p.pid}`) propLens = { key: `${PROP}:${p.pid}`, name: p.addr, agg: p.agg };
+    return propLens;
+  };
+  function resolveProp() {
+    const pid = S.lens === PROP ? S.prop : null;
+    if (!pid || prop.pid === pid) return;
+    Object.assign(prop, { pid, loading: true, p: null, missing: false });
+    const req = ++propReq;
+    loadAddresses(manifest).then((idx) => {
+      if (req !== propReq) return;
+      const p = findProperty(data, idx, pid);
+      Object.assign(prop, { loading: false, p, missing: !p });
+      if (p) {
+        propSearch.set(p.addr);
+        if (!S.sel) map?.select(p.site, p.lngLat);
+      }
+      update();
+    }).catch((e) => {
+      console.error(e);
+      if (req !== propReq) return;
+      Object.assign(prop, { loading: false, missing: true });
+      update();
+    });
+  }
+  function pickProperty(p: Property) {
+    stopPlay();
+    ++propReq;
+    Object.assign(prop, { pid: p.pid, loading: false, p, missing: false });
+    S.lens = PROP; S.prop = p.pid;
+    propSearch.set(p.addr);
+    if (S.sel !== p.site) map?.select(p.site, p.lngLat);
+    update();
+  }
+  const propSearch = mountSearch($('prop-search'), () => loadAddresses(manifest), (k) => {
+    void loadAddresses(manifest).then((idx) => pickProperty(propertyAt(data, idx, k)));
+  }, { id: 'prop', placeholder: 'Address, or unit address', label: 'Find a property by address' });
+  const useProperty = (pid: string) => {
+    void loadAddresses(manifest).then((idx) => {
+      const p = findProperty(data, idx, pid);
+      if (p) { pickProperty(p); $('h-matrix').scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+    });
+  };
+
   const ctx: Ctx = {
     ...base, S,
+    lens: lensOf,
+    prop,
     update,
     setPhase(i) { S.phase = Math.min(Math.max(i, 0), last()); update(); },
     movePoint(i, d, e) { if (i > 0 && i <= last()) { S.path[i] = clampPt(d, e); update(); } },
@@ -140,11 +196,18 @@ async function boot() {
     navigator.clipboard?.writeText(location.href).then(() => done('Copied'), () => done('Copy from the address bar'))
       ?? done('Copy from the address bar');
   });
-  $('lens').addEventListener('change', () => { S.lens = ($('lens') as HTMLSelectElement).value; update(); });
+  $('lens').addEventListener('change', () => {
+    S.lens = ($('lens') as HTMLSelectElement).value;
+    update();
+    if (S.lens === PROP && !prop.p) propSearch.input.focus();
+  });
   base.lenses.forEach((l) => $('lens').append(el('option', { value: l.key }, l.key === 'typ' ? 'Median-value home (45th–55th percentile)' : l.name)));
+  $('lens').append(el('option', { value: PROP }, 'A specific property…'));
 
   function update() {
     hideTip();
+    resolveProp();
+    $('prop-ctl').hidden = S.lens !== PROP;
     const n = last(), p = $input('phase');
     p.max = String(n); p.value = String(S.phase); p.disabled = n === 0;
     ($('play') as HTMLButtonElement).disabled = n === 0;
@@ -168,12 +231,14 @@ async function boot() {
   drawMethod(ctx);
   update();
   performance.mark('page:painted');
-  map = mountMapCard(ctx, manifest, saveHash);
+  map = mountMapCard(ctx, manifest, saveHash, useProperty);
+  if (prop.p && !S.sel) map.select(prop.p.site, prop.p.lngLat);
   map.update();
 
   addEventListener('hashchange', () => {
     const next = readHash(location.hash, lensKeys);
     Object.assign(S, next);
+    S.prop ??= prop.pid; // remember the property while another lens is shown
     update();
   });
   let lastW = innerWidth;

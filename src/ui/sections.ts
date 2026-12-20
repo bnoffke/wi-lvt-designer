@@ -1,8 +1,14 @@
 // Headline tiles, the levy shift table and the method notes.
 import type { Agg } from '../model/agg';
-import type { Ctx } from '../state';
+import { PROP, type Ctx } from '../state';
 import { $, el, key, table, type Cell } from './dom';
-import { count, k$, musd, pct, share, usd, word } from './format';
+import { count, dusd, k$, musd, pct, share, usd, word } from './format';
+
+/** The property lens's parcel, when the grid shows one with a bill. */
+export function shownProperty(ctx: Ctx) {
+  const p = ctx.prop.p;
+  return ctx.S.lens === PROP && p?.agg ? { p, agg: p.agg } : null;
+}
 
 export function drawTiles(ctx: Ctx): void {
   const { S, model } = ctx;
@@ -11,10 +17,15 @@ export function drawTiles(ctx: Ctx): void {
   $('phase-sub').textContent = S.phase === 0
     ? `One rate on land and buildings: ${(r * 1000).toFixed(2)} per $1,000 of value.`
     : `Per $1,000 of value: land ${(r * 1000).toFixed(2)}, buildings ${(r * (1 - d) * 1000).toFixed(2)}${e >= 500 && d < 1 ? ` after the first ${usd(e)}` : ''}. Today both pay ${(model.rate(0, 0) * 1000).toFixed(2)}.`;
-  const tiles: Array<[string, string, string]> = [
+  const tiles: Array<[string, string, string, string?]> = [
     ['Ratio', d > 0.995 ? 'Land only' : '1:' + +(1 / (1 - d)).toFixed(2), 'buildings : land'],
     ['Exemption', d >= 1 ? 'None needed' : usd(e), d >= 1 ? 'buildings are untaxed' : 'per parcel, buildings only'],
   ];
+  const sp = shownProperty(ctx);
+  if (sp) {
+    const t0 = model.tax(sp.agg, 0, 0), t1 = model.tax(sp.agg, d, e);
+    tiles.unshift([sp.p.addr, pct(t1 / t0 - 1, 1), `${usd(t0)} → ${usd(t1)} a year (${dusd(t1 - t0) || 'no change'})`, 'prop']);
+  }
   if (model.homes.n) {
     const t = model.typical, t0 = model.tax(t, 0, 0) / t.n, t1 = model.tax(t, d, e) / t.n;
     tiles.push(['Median-value home', pct(t1 / t0 - 1), `${usd(t0)} → ${usd(t1)} a year`]);
@@ -24,7 +35,7 @@ export function drawTiles(ctx: Ctx): void {
     const c = model.change(g.agg, d, e);
     tiles.push([g.name, pct(c), `${word(c)} in total`]);
   }
-  $('tiles').replaceChildren(...tiles.map(([l, v, s]) => el('div', { class: 'tile' }, el('div', { class: 'l' }, l), el('div', { class: 'v' }, v), el('div', { class: 'd' }, s))));
+  $('tiles').replaceChildren(...tiles.map(([l, v, s, c]) => el('div', { class: c ? `tile ${c}` : 'tile' }, el('div', { class: 'l' }, l), el('div', { class: 'v' }, v), el('div', { class: 'd' }, s))));
 }
 
 export function drawShift(ctx: Ctx): void {
@@ -60,6 +71,7 @@ export function drawMethod(ctx: Ctx): void {
     ...(sf && other ? [`At land only, single-family homes as a class pay ${pct(model.change(sf.agg, 1, 0))} and the median-value home pays ${pct(model.change(t, 1, 0))}. The gap has two causes: the median band includes some low-land condos, and mid-value single-family homes have lower land shares than both the cheapest and the most expensive ones. Vacant and other land pays ${pct(model.change(other.agg, 1, 0))}.`] : []),
     'Land share is only loosely tied to home value. Much of the lowest fifth\'s cut comes from condos, which are a large share of that group. Read the quintiles as a mix of home types.',
     'Classes come from the use_group column of the parcel table, which buckets assessor use codes. Commercial includes mixed-use buildings and manufacturing. Vacant & other includes parking lots, sites with no assessed building, farmland, and condo garage or storage units.',
+    'Pick "A specific property" in Grid shows to shade the grid for one parcel\'s bill. A parcel is one tax bill, so a condo unit is its own property with its own exemption, and a building split across parcels is several. The bill is modeled the same way as every other: its land and building at the plan\'s rates, against today\'s one rate. A vacant lot has no building to discount or exempt, so it pays more under every plan; a condo unit with little land can pay less under every plan. Such a property has no no-change line on the grid.',
     'The map colors each property by the change in its modeled bill. Condo buildings are drawn as one shape, so they show the change for all their units together.',
     'Tax per sq ft of lot divides a property\'s modeled bill by its lot area: the largest lot_size among the parcels on the site, as in the fact_sites table. Condo units report no lot of their own, so a condo building\'s units share its lot. Area plans and alder districts divide their total bill by the total lot area of their sites. The color scale steps through quantiles of today\'s and land-only values, and stays the same for every phase.',
     `The levy counts only parcels matched to the ${y} tax roll, because unmatched parcels can carry a stale bill (a split parcel repeats its parent's). A few roll parcels have no assessor record and are left out.`,

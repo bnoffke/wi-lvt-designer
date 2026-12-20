@@ -21,6 +21,13 @@ The path lives in the URL hash, so the address bar is always a shareable link:
 today's 1:1, 100000 is land only). `ph` is the selected phase. Links from the earlier year-based page
 (`h=…&pts=…`) still open, with their land-only end added back.
 
+**Grid shows → A specific property** shades the grid for one parcel found by address
+(`lens=prop&pid=<parcel_id>`). A parcel is one tax bill, so each condo unit is its own property. The
+grid's contours are then labelled in dollars a year, and the tiles, the change-by-phase chart and the
+home-value quintiles mark the property. A vacant lot pays more everywhere on the grid and a low-land
+condo unit can pay less everywhere, so those have no no-change line; the note above the grid says so.
+A single-parcel site picked on the map offers **Shade the grid for this property**.
+
 The grid shades the change for the chosen lens. Its solid black line is where that lens pays the same
 as today, and dashed colored lines mark the same for the median-value home (residential parcels
 between the 45th and 55th percentile of total value), single-family, condos, apartments and

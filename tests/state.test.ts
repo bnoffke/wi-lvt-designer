@@ -29,6 +29,20 @@ describe('URL hash', () => {
     expect(writeHash(S)).toBe('#lens=typ&o=alder_districts');
   });
 
+  it('round-trips the property lens and its parcel id', () => {
+    const S = readHash('#lens=prop&pid=071027410035&pts=100000.0', LENSES);
+    expect(S.lens).toBe('prop');
+    expect(S.prop).toBe('071027410035');
+    expect(writeHash(S)).toBe('#lens=prop&pid=071027410035&pts=100000.0&ph=1');
+  });
+
+  it('writes the parcel id only while the property lens is shown', () => {
+    const S = readHash('#lens=prop&pid=0710', LENSES);
+    S.lens = 'sf';
+    expect(writeHash(S)).toBe('#lens=sf');
+    expect(readHash('#lens=prop', LENSES).prop).toBeNull();
+  });
+
   it('clamps bad values and defaults the phase to the last', () => {
     const S = readHash('#lens=nope&pts=150000.999999_-5.-10', LENSES);
     expect(S.lens).toBe('typ');

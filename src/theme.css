@@ -206,6 +206,8 @@ svg text.strong { fill: var(--ink); font-weight: 600; }
 .tile .l { font-size: 11px; font-weight: 650; letter-spacing: 0.05em; text-transform: uppercase; color: var(--ink-3); }
 .tile .v { font-size: 26px; font-weight: 650; line-height: 1.25; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
 .tile .d { font-size: 13px; color: var(--ink-3); }
+.tile.prop { grid-column: span 2; border-color: var(--ink-3); }
+.tile.prop .l { text-transform: none; letter-spacing: 0; font-size: 13px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---- map card ------------------------------------------------------------ */
 .map-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 20px; align-items: flex-start; }
@@ -234,7 +236,11 @@ svg text.strong { fill: var(--ink); font-weight: 600; }
 .picked .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
 .picked .head b { font-size: 16px; }
 .picked .head span { color: var(--ink-3); font-size: 13px; }
-.picked .head button { margin-left: auto; }
+.picked .head .tools { margin-left: auto; display: inline-flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.picked .head .hint { font-size: 13px; }
+.prop-note { margin: 0 0 12px; max-width: 80ch; font-size: 14px; color: var(--ink-2); }
+.prop-note b { color: var(--ink); }
+#prop-ctl .search input { width: 280px; }
 
 .search { position: relative; }
 .search input {

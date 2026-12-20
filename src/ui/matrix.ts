@@ -3,9 +3,9 @@
 // Double-clicking the grid adds the next phase.
 import type { Agg } from '../model/agg';
 import { E_MAX, type Path } from '../model/model';
-import { MAXABS, phaseName, type Ctx, type Lens } from '../state';
+import { MAXABS, phaseName, PROP, type Ctx, type Lens } from '../state';
 import { $, css, el, hex, sv, table } from './dom';
-import { exText, pct, ratioText } from './format';
+import { dusd, exText, pct, ratioText, share, usd } from './format';
 import { hideTip, showTip, type TipRow } from './tip';
 
 const TICKS = [1, 1.5, 2, 3, 4, 6, 10, 25];
@@ -14,8 +14,8 @@ const X_TICKS = [...TICKS.map((r) => 1 - 1 / r), 1];
 let heatKey = '';
 let heat: HTMLCanvasElement | null = null;
 
-function heatmap(ctx: Ctx, lens: Lens): HTMLCanvasElement {
-  const k = lens.key + css('--mid') + css('--neg');
+function heatmap(ctx: Ctx, lens: Lens | null): HTMLCanvasElement {
+  const k = (lens?.key ?? '') + css('--mid') + css('--neg');
   if (k === heatKey && heat) return heat;
   const W = 240, H = 120, c = document.createElement('canvas');
   c.width = W; c.height = H;
@@ -23,7 +23,7 @@ function heatmap(ctx: Ctx, lens: Lens): HTMLCanvasElement {
   const neg = hex(css('--neg')), mid = hex(css('--mid')), pos = hex(css('--pos'));
   for (let j = 0; j < H; j++) {
     for (let i = 0; i < W; i++) {
-      const v = ctx.model.change(lens.agg, (i + 0.5) / W, (1 - (j + 0.5) / H) * E_MAX);
+      const v = !lens ? 0 : ctx.model.change(lens.agg, (i + 0.5) / W, (1 - (j + 0.5) / H) * E_MAX);
       const t = Math.min(Math.abs(v) / MAXABS, 1), to = v < 0 ? neg : pos, o = (j * W + i) * 4;
       for (let q = 0; q < 3; q++) img.data[o + q] = mid[q]! + (to[q]! - mid[q]!) * t;
       img.data[o + 3] = 255;
@@ -37,6 +37,8 @@ function heatmap(ctx: Ctx, lens: Lens): HTMLCanvasElement {
 type Pt = [number, number];
 
 type Seg = [Pt, Pt];
+/** Near today's corner, in contour units. */
+const near0 = (p: Pt) => p[0] < 0.03 && p[1] < 0.05;
 const contours = new Map<string, Seg[]>();
 
 /** Marching squares on [0,1]²; returns segments. Cached: the model never changes. */
@@ -65,6 +67,23 @@ function contour(ctx: Ctx, k: string, agg: Agg, level: number): Seg[] {
   return segs;
 }
 
+/**
+ * Whether a lens pays more (or less) than today at every point of the grid
+ * other than today itself: a vacant lot has no building to discount, and a
+ * condo unit with little land gains from any shift. '' when it crosses zero.
+ */
+export function always(ctx: Ctx, agg: Agg): '' | 'more' | 'less' {
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i <= 40; i++) {
+    for (let j = 0; j <= 20; j++) {
+      if (!i && !j) continue;
+      const v = ctx.model.change(agg, i / 40, (j / 20) * E_MAX);
+      lo = Math.min(lo, v); hi = Math.max(hi, v);
+    }
+  }
+  return lo > -1e-9 ? 'more' : hi < 1e-9 ? 'less' : '';
+}
+
 /** The median-value home and the headline classes each get a no-change line (except the lens itself). */
 function zeroLines(ctx: Ctx): Array<{ key: string; name: string; agg: Agg; color: string }> {
   const out = ctx.model.homes.n ? [{ key: 'typ', name: 'Median-value home', agg: ctx.model.typical, color: '--ink-2' }] : [];
@@ -86,8 +105,11 @@ let drag: { i: number; id: number } | null = null;
 export const isDragging = () => drag !== null;
 
 function pointTip(ctx: Ctx, x: number, y: number, [d, e]: Pt, pre = '', hint = '') {
-  const lens = ctx.lenses.find((l) => l.key === ctx.S.lens)!;
-  const rows: TipRow[] = [[pct(ctx.model.change(lens.agg, d, e), 1), lens.name]];
+  const lens = ctx.lens(), rows: TipRow[] = [];
+  if (lens && ctx.S.lens === PROP) {
+    const t0 = ctx.model.tax(lens.agg, 0, 0), t1 = ctx.model.tax(lens.agg, d, e);
+    rows.push([`${pct(t1 / t0 - 1, 1)} (${dusd(t1 - t0) || '$0'})`, `${lens.name}, ${usd(t1)} a year`]);
+  } else if (lens) rows.push([pct(ctx.model.change(lens.agg, d, e), 1), lens.name]);
   for (const k of ['typ', 'apt', 'com']) {
     const l = ctx.lenses.find((x) => x.key === k);
     if (l && k !== ctx.S.lens) rows.push([pct(ctx.model.change(l.agg, d, e), 1), l.name.replace(/^All /, '')]);
@@ -109,8 +131,9 @@ export function drawMatrix(ctx: Ctx): void {
       return [d, e];
     },
   };
-  const lens = ctx.lenses.find((l) => l.key === S.lens)!;
-  $('h-matrix').textContent = `${lens.name}: tax change by ratio and exemption`;
+  const lens = ctx.lens(), isProp = S.lens === PROP;
+  $('h-matrix').textContent = `${lens?.name ?? 'A specific property'}: tax change by ratio and exemption`;
+  propNote(ctx);
   const cv = el('canvas', { style: `left:${m.l}px;top:${m.t}px;width:${w}px;height:${h}px;border-radius:6px`, 'aria-hidden': 'true' });
   const src = heatmap(ctx, lens);
   cv.width = src.width; cv.height = src.height;
@@ -125,8 +148,14 @@ export function drawMatrix(ctx: Ctx): void {
   const boxes: Array<[number, number, number, number]> = [];
   const free = (x: number, y: number, bw: number) => boxes.every(([a, b, c, d]) => x + bw < a || x > c || y + 16 < b || y > d);
   const ink = css('--ink'), surface = css('--surface');
-  for (const lv of [0, -0.4, -0.3, -0.2, -0.1, 0.1, 0.2, 0.3, 0.4]) {
-    const segs = contour(ctx, lens.key, lens.agg, lv);
+  // One property's lines are labelled in dollars a year, and go past +60% (a vacant lot can triple).
+  const t0 = lens && isProp ? ctx.model.tax(lens.agg, 0, 0) : 0;
+  const levels = !lens ? [] : isProp ? [0, -0.4, -0.3, -0.2, -0.1, 0.1, 0.2, 0.3, 0.4, 0.6, 1, 1.5, 2] : [0, -0.4, -0.3, -0.2, -0.1, 0.1, 0.2, 0.3, 0.4];
+  const label = (lv: number) => (lv === 0 ? 'no change' : isProp ? `${dusd(lv * t0)}/yr` : pct(lv));
+  for (const lv of levels) {
+    let segs = contour(ctx, lens!.key, lens!.agg, lv);
+    // Every lens is at zero at today's corner; a line that only touches it isn't one.
+    if (lv === 0) segs = segs.filter(([a, b]) => !(near0(a) && near0(b)));
     if (!segs.length) continue;
     s.append(sv('path', {
       d: segs.map(([a, b]) => `M${X(a[0])},${Y(a[1] * E_MAX)}L${X(b[0])},${Y(b[1] * E_MAX)}`).join(''),
@@ -137,20 +166,18 @@ export function drawMatrix(ctx: Ctx): void {
       .find((p) => placed.every((o) => Math.hypot((o[0] - p[0]) * w, (o[1] - p[1]) * h) > 40));
     if (cand) {
       placed.push(cand);
-      const bw = (lv === 0 ? 9 : 4) * 7.5;
+      const bw = label(lv).length * 7.5;
       boxes.push([X(cand[0]) - bw / 2 - 4, Y(cand[1] * E_MAX) - 10, X(cand[0]) + bw / 2 + 4, Y(cand[1] * E_MAX) + 8]);
       s.append(sv('text', {
         class: lv === 0 ? 'strong' : '', x: X(cand[0]), y: Y(cand[1] * E_MAX) + 4, 'text-anchor': 'middle',
         style: 'fill:var(--ink);paint-order:stroke;stroke:var(--surface);stroke-width:3px;stroke-opacity:.65;pointer-events:none',
-      }, lv === 0 ? 'no change' : pct(lv)));
+      }, label(lv)));
     }
   }
 
   // each class's no-change line
   const zl: HTMLElement[] = [];
   for (const g of zeroLines(ctx)) {
-    // Every class is at zero at today's corner; a line that only touches it isn't one.
-    const near0 = (p: Pt) => p[0] < 0.03 && p[1] < 0.05;
     const segs = contour(ctx, g.key, g.agg, 0).filter(([a, b]) => !(near0(a) && near0(b))), color = css(g.color);
     const always = segs.length ? '' : ctx.model.change(g.agg, 0.5, E_MAX / 2) < 0 ? 'less' : 'more';
     zl.push(el('span', {}, el('i', { class: 'key line', style: `width:18px;background:repeating-linear-gradient(90deg,var(${g.color}) 0 6px,transparent 6px 9px)` }), always ? `${g.name}: pay ${always} everywhere on the grid` : `${g.name}: no change`));
@@ -173,6 +200,15 @@ export function drawMatrix(ctx: Ctx): void {
     }
   }
   $('zero-legend').replaceChildren(...zl);
+
+  if (!lens) {
+    const p = ctx.prop;
+    const msg = p.loading ? 'Finding the property…'
+      : p.p ? `${p.p.addr} is exempt or has no assessed value, so no plan changes its bill.`
+      : p.missing ? 'That parcel is not in this year\'s data. Search for its address above.'
+      : 'Search for an address above to shade the grid for one property\'s bill.';
+    s.append(sv('text', { class: 'strong', x: m.l + w / 2, y: m.t + h / 2, 'text-anchor': 'middle', style: 'pointer-events:none' }, msg));
+  }
 
   // axes
   let lastX = -99;
@@ -284,13 +320,40 @@ export function bindDrag(ctx: Ctx, done: () => void): void {
 }
 
 export function matrixTable(ctx: Ctx): void {
-  const lens = ctx.lenses.find((l) => l.key === ctx.S.lens)!;
+  const lens = ctx.lens();
   const rows: string[][] = [];
-  for (let e = E_MAX; e >= 0; e -= 50000) rows.push([exText(e), ...X_TICKS.map((d) => pct(ctx.model.change(lens.agg, d, e)))]);
+  if (!lens) return table('matrix-table', ['Exemption', ...X_TICKS.map(ratioText)], []);
+  const t0 = ctx.S.lens === PROP ? ctx.model.tax(lens.agg, 0, 0) : 0;
+  const cell = (d: number, e: number) => {
+    const c = ctx.model.change(lens.agg, d, e);
+    return t0 ? `${pct(c)} (${dusd(c * t0) || '$0'})` : pct(c);
+  };
+  for (let e = E_MAX; e >= 0; e -= 50000) rows.push([exText(e), ...X_TICKS.map((d) => cell(d, e))]);
   table('matrix-table', ['Exemption', ...X_TICKS.map(ratioText)], rows);
 }
 
 /** Forget the cached heatmap (colors changed). */
 export function resetHeatmap(): void {
   heatKey = '';
+}
+
+/** What the grid says about the property lens's parcel: its values, today's bill and why it moves. */
+function propNote(ctx: Ctx): void {
+  const host = $('prop-note'), p = ctx.prop.p, { model, S } = ctx;
+  host.hidden = S.lens !== PROP || !p?.agg;
+  if (host.hidden || !p?.agg) return;
+  const a = p.agg, t0 = model.tax(a, 0, 0), group = ctx.groups[ctx.data.group[p.k]!]?.name ?? '';
+  const ls = a.land / a.value, city = model.total.land / model.total.value, lvai = ls / city;
+  const way = always(ctx, a);
+  const actual = Number.isFinite(p.actual) && p.actual > 0
+    ? ` Its ${ctx.data.year} bill on the tax roll was ${usd(p.actual)}; the model leaves out credits, special charges and school district differences.` : '';
+  const why = way === 'more'
+    ? (p.impr < 1 ? ' It has no building, so every step toward land raises its bill, and every exemption is paid for by a higher land rate.'
+      : ' Its building is small next to its land, so it pays more at every point on the grid.')
+    : way === 'less' ? ' So little of its value is land that it pays less at every point on the grid.'
+    : ' The solid line is where it pays the same as today.';
+  host.replaceChildren(
+    el('b', {}, p.addr), ` · ${group} · land ${usd(p.land)}, building ${usd(p.impr)}. Modeled at one rate, it pays ${usd(t0)} a year today.${actual}`,
+    ` Land is ${share(ls)} of its value against ${share(city)} citywide (a land value alignment index of ${lvai.toFixed(2)}), so at land only it pays ${pct(model.change(a, 1, 0))} (${dusd(model.tax(a, 1, 0) - t0)}).${why}`,
+  );
 }

@@ -12,7 +12,8 @@ import { asset, type Manifest } from '../data/manifest';
 import { divergingStops, niceCeil, quantileBreaks, sequentialStops } from '../map/colors';
 import type { AreaShape, Hover, MapView } from '../map/map';
 import { rollup, type Rollup } from '../model/rollup';
-import { MAXABS, type Ctx, type Unit } from '../state';
+import { soleParcel } from '../data/property';
+import { MAXABS, PROP, type Ctx, type Unit } from '../state';
 import { $, el, table } from './dom';
 import { dusd, exText, pct, ratioText, usd } from './format';
 import { hideTip, showTip } from './tip';
@@ -20,6 +21,8 @@ import { hideTip, showTip } from './tip';
 export interface MapCard {
   /** Call after every state change; recolors only when the phase's point moved. */
   update(): void;
+  /** Select a site and fly to it. */
+  select(siteId: string | null, lngLat?: [number, number] | null): void;
 }
 
 export interface Perf {
@@ -35,7 +38,8 @@ export interface Perf {
 
 export const perf: Perf = { recolorMs: NaN, recolorIdleMs: NaN, recolors: 0, mapReadyMs: NaN };
 
-export function mountMapCard(ctx: Ctx, manifest: Manifest, onState: () => void): MapCard {
+/** `useProperty` makes a parcel the grid's property lens. */
+export function mountMapCard(ctx: Ctx, manifest: Manifest, onState: () => void, useProperty: (pid: string) => void): MapCard {
   const { data, model, S } = ctx;
   const status = $('map-status');
   let view: MapView | null = null;
@@ -266,11 +270,23 @@ export function mountMapCard(ctx: Ctx, manifest: Manifest, onState: () => void):
     const bills = S.path.map(([d, e]) => bill(d, e));
     const now = bills[S.phase]!;
     const land = parcels.reduce((s, k) => s + data.land[k]!, 0), impr = parcels.reduce((s, k) => s + data.impr[k]!, 0);
+    // One tax bill: offer it as the grid's property. A condo building has one per
+    // unit, so those are picked by unit address in the grid's search instead.
+    const pid = addresses ? soleParcel(data, addresses, i) : null;
+    const tools = el('span', { class: 'tools' });
+    if (pid && !(S.lens === PROP && S.prop === pid)) {
+      const use = el('button', { type: 'button', class: 'quiet' }, 'Shade the grid for this property');
+      use.addEventListener('click', () => useProperty(pid));
+      tools.append(use);
+    } else if (!pid && parcels.length > 1) {
+      tools.append(el('span', { class: 'hint' }, `${parcels.length} tax bills: search a unit's address above the grid to design around one`));
+    }
+    tools.append(clear);
     host.replaceChildren(
       el('div', { class: 'head' },
         el('b', {}, title),
         el('span', {}, `${groupName(i)}${parcels.length > 1 ? ` · ${parcels.length} parcels` : ''} · land ${usd(land)}, buildings ${usd(impr)}${data.siteLot[i]! > 0 ? ` · ${Math.round(data.siteLot[i]!).toLocaleString('en-US')} sq ft lot` : ''}`),
-        clear),
+        tools),
       el('div', { class: 'scroll', id: 'picked-table' }),
     );
     table('picked-table', ['', ...S.path.map((_, y) => (y === 0 ? 'Today' : `P${y}`))], [
@@ -293,7 +309,9 @@ export function mountMapCard(ctx: Ctx, manifest: Manifest, onState: () => void):
   // ---- search ----------------------------------------------------------------
   const ensureAddresses = async () => {
     if (addresses) return addresses;
-    addresses = await loadAddresses(manifest);
+    const a = await loadAddresses(manifest);
+    if (addresses) return addresses;
+    addresses = a;
     siteAddr = new Map();
     addresses.siteId.forEach((s, k) => { if (!siteAddr!.has(s)) siteAddr!.set(s, addresses!.addr[k]!); });
     return addresses;
@@ -351,6 +369,7 @@ export function mountMapCard(ctx: Ctx, manifest: Manifest, onState: () => void):
       legend();
       if (S.sel) picked();
     },
+    select(siteId, lngLat) { select(siteId, lngLat); },
   };
 }
 
@@ -379,15 +398,25 @@ export async function loadAreas(
   return out;
 }
 
-export function mountSearch(host: HTMLElement, load: () => Promise<AddressIndex>, onPick: (k: number) => void) {
+export interface Search {
+  /** Show this text in the field (the picked address), or clear it. */
+  set(text: string): void;
+  input: HTMLInputElement;
+}
+
+export function mountSearch(
+  host: HTMLElement, load: () => Promise<AddressIndex>, onPick: (k: number) => void,
+  opts: { id?: string; placeholder?: string; label?: string } = {},
+): Search {
+  const id = opts.id ?? 'search';
   let idx: AddressIndex | null = null;
   let hits: number[] = [];
   let active = -1;
   const input = el('input', {
-    type: 'search', placeholder: 'Find an address…', 'aria-label': 'Find an address',
-    autocomplete: 'off', role: 'combobox', 'aria-expanded': 'false', 'aria-controls': 'search-results',
+    type: 'search', id: `${id}-q`, placeholder: opts.placeholder ?? 'Find an address…', 'aria-label': opts.label ?? 'Find an address',
+    autocomplete: 'off', role: 'combobox', 'aria-expanded': 'false', 'aria-controls': `${id}-results`,
   });
-  const list = el('ul', { class: 'search-results card', id: 'search-results', role: 'listbox' });
+  const list = el('ul', { class: 'search-results card', id: `${id}-results`, role: 'listbox' });
   list.hidden = true;
   const icon = el('span');
   icon.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
@@ -400,13 +429,13 @@ export function mountSearch(host: HTMLElement, load: () => Promise<AddressIndex>
     if (!idx) list.append(el('li', { class: 'empty' }, 'Loading addresses…'));
     else if (!hits.length) list.append(el('li', { class: 'empty' }, 'No addresses found.'));
     else hits.forEach((k, i) => {
-      const li = el('li', { role: 'option', id: `sr-${i}`, 'aria-selected': String(i === active) }, idx!.addr[k]!);
+      const li = el('li', { role: 'option', id: `${id}-r${i}`, 'aria-selected': String(i === active) }, idx!.addr[k]!);
       li.addEventListener('mousedown', (e) => { e.preventDefault(); pick(i); });
       list.append(li);
     });
     list.hidden = false;
     input.setAttribute('aria-expanded', 'true');
-    input.setAttribute('aria-activedescendant', active >= 0 ? `sr-${active}` : '');
+    input.setAttribute('aria-activedescendant', active >= 0 ? `${id}-r${active}` : '');
   };
   const pick = (i: number) => {
     const k = hits[i];
@@ -432,4 +461,5 @@ export function mountSearch(host: HTMLElement, load: () => Promise<AddressIndex>
     else if (e.key === 'Escape') { list.hidden = true; input.blur(); }
   });
   input.addEventListener('blur', () => setTimeout(() => { list.hidden = true; }, 100));
+  return { input, set: (text) => { input.value = text; } };
 }

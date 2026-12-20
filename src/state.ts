@@ -2,13 +2,20 @@
 import type { GroupStyle } from './config/groups';
 import { readOverlay, type Overlay } from './config/overlays';
 import type { ParcelData } from './data/lvt';
+import type { Property } from './data/property';
 import type { Agg } from './model/agg';
 import { E_MAX, type Model, type Path } from './model/model';
 
 export type Unit = 'pct' | 'usd' | 'lot';
 
+/** The lens key for one property picked by address (`pid` in the URL). */
+export const PROP = 'prop';
+
 export interface State {
+  /** A lens key, or PROP for the property in `prop`. */
   lens: string;
+  /** fact_parcels.parcel_id of the property lens; kept while another lens is shown. */
+  prop: string | null;
   /** Selected phase: an index into path (0 is today). */
   phase: number;
   /** Today, then one [d, e] point per phase the user added. */
@@ -44,6 +51,10 @@ export interface Ctx {
   group(key: string): Group | undefined;
   lenses: Lens[];
   S: State;
+  /** The lens the grid shows; null while the property lens has no taxable property. */
+  lens(): Lens | null;
+  /** The property lens: its parcel once found, and whether it is still loading. */
+  prop: { loading: boolean; p: Property | null; missing: boolean };
   /** Redraw everything for the current state. */
   update(): void;
   setPhase(i: number): void;
@@ -67,12 +78,13 @@ export const clampPt = (d: number, e: number): [number, number] =>
 const TODAY: [number, number] = [0, 0];
 
 /**
- * State from a hash like `#lens=typ&pts=20000.50000_50000.25000&ph=2&u=usd&o=parcels&sel=...`.
+ * State from a hash like `#lens=prop&pid=0709…&pts=20000.50000_50000.25000&ph=2&u=usd&o=parcels&sel=...`.
  * Each point in `pts` is `round(d × 1e5).exemption`; today is implied.
  */
 export function readHash(hash: string, lensKeys: string[]): State {
   const q = new URLSearchParams(hash.replace(/^#/, ''));
-  const lens = lensKeys.includes(q.get('lens') ?? '') ? q.get('lens')! : lensKeys[0] ?? 'typ';
+  const want = q.get('lens') ?? '';
+  const lens = want === PROP || lensKeys.includes(want) ? want : lensKeys[0] ?? 'typ';
   const path: Path = [TODAY];
   const raw = q.get('pts') ?? '';
   const pts = raw ? raw.split('_').map((s) => s.split('.').map(Number)) : [];
@@ -83,7 +95,7 @@ export function readHash(hash: string, lensKeys: string[]): State {
   }
   const ph = parseInt(q.get('ph') ?? '', 10);
   return {
-    lens, path, phase: Number.isFinite(ph) ? Math.min(Math.max(ph, 0), path.length - 1) : path.length - 1,
+    lens, prop: q.get('pid') || null, path, phase: Number.isFinite(ph) ? Math.min(Math.max(ph, 0), path.length - 1) : path.length - 1,
     unit: q.get('u') === 'usd' || q.get('u') === 'lot' ? (q.get('u') as Unit) : 'pct',
     overlay: readOverlay(q.get('o')), sel: q.get('sel') || null,
   };
@@ -91,6 +103,7 @@ export function readHash(hash: string, lensKeys: string[]): State {
 
 export function writeHash(S: State): string {
   const q = [`lens=${S.lens}`];
+  if (S.lens === PROP && S.prop) q.push(`pid=${encodeURIComponent(S.prop)}`);
   if (S.path.length > 1) {
     q.push('pts=' + S.path.slice(1).map(([d, e]) => `${Math.round(d * 1e5)}.${Math.round(e)}`).join('_'));
     q.push(`ph=${S.phase}`);

@@ -4,7 +4,7 @@
 import { orderLabels } from '../config/groups';
 import { readColumns, remote, f64, strs } from './assets';
 import { cacheGet, cacheSet } from './cache';
-import { asset, type Manifest } from './manifest';
+import { asset, type Manifest, type WebAsset } from './manifest';
 import { toLngLat } from './proj';
 
 export const PARCEL_COLUMNS = [
@@ -36,9 +36,11 @@ export interface ParcelData {
   alderNames: string[];
   /** -1 when the parcel has no alder district. */
   alder: Int32Array;
+  /** Each taxed parcel's row in the asset, which joins it to the address index. */
+  row: Int32Array;
 }
 
-const CACHE_VERSION = 'v3';
+const CACHE_VERSION = 'v4';
 
 export async function loadParcels(m: Manifest): Promise<ParcelData> {
   const a = asset(m, 'fact_parcels');
@@ -89,6 +91,7 @@ export function parcelsFromColumns(n: number, col: (name: string) => ArrayLike<u
     siteIds: [], site: new Int32Array(keep.length), siteLot: new Float64Array(0),
     areaNames: [], area: new Int32Array(keep.length),
     alderNames: [], alder: new Int32Array(keep.length),
+    row: Int32Array.from(keep),
   };
   keep.forEach((i, k) => {
     out.group[k] = labelIdx.get(groups[i]!)!;
@@ -144,17 +147,35 @@ export interface AddressIndex {
   addr: string[];
   lower: string[];
   siteId: string[];
+  /** fact_parcels.parcel_id: one entry per parcel, so each condo unit has its own. */
+  parcelId: string[];
+  /** The entry's row in the asset (ParcelData.row is the same numbering). */
+  row: Int32Array;
+  /** The parcel's actual net bill on the tax roll, NaN when it has none. */
+  net: Float64Array;
   lngLat: Array<[number, number] | null>;
 }
 
-const ADDRESS_COLUMNS = ['full_address', 'site_parcel_id', 'x_coord', 'y_coord'];
+const ADDRESS_COLUMNS = ['full_address', 'site_parcel_id', 'parcel_id', 'net_taxes', 'x_coord', 'y_coord'];
 
-export async function loadAddresses(m: Manifest): Promise<AddressIndex> {
+const addressCache = new Map<string, Promise<AddressIndex>>();
+
+/** The address index, read once per page (the map and the property lens share it). */
+export function loadAddresses(m: Manifest): Promise<AddressIndex> {
   const a = asset(m, 'fact_parcels');
-  if (!a) throw new Error('no fact_parcels asset');
+  if (!a) return Promise.reject(new Error('no fact_parcels asset'));
+  let p = addressCache.get(a.url);
+  if (!p) {
+    addressCache.set(a.url, (p = readAddresses(a)));
+    p.catch(() => addressCache.delete(a.url));
+  }
+  return p;
+}
+
+async function readAddresses(a: WebAsset): Promise<AddressIndex> {
   const c = await readColumns(await remote(a), ADDRESS_COLUMNS);
-  const addr = strs(c.col('full_address'), c.n), site = strs(c.col('site_parcel_id'), c.n);
-  const x = f64(c.col('x_coord'), c.n), y = f64(c.col('y_coord'), c.n);
+  const addr = strs(c.col('full_address'), c.n), site = strs(c.col('site_parcel_id'), c.n), pid = strs(c.col('parcel_id'), c.n);
+  const x = f64(c.col('x_coord'), c.n), y = f64(c.col('y_coord'), c.n), net = f64(c.col('net_taxes'), c.n);
   const keep: number[] = [];
   for (let i = 0; i < c.n; i++) if (addr[i] && site[i]) keep.push(i);
   keep.sort((i, j) => (addr[i]! < addr[j]! ? -1 : addr[i]! > addr[j]! ? 1 : 0));
@@ -162,6 +183,9 @@ export async function loadAddresses(m: Manifest): Promise<AddressIndex> {
     addr: keep.map((i) => addr[i]!),
     lower: keep.map((i) => addr[i]!.toLowerCase()),
     siteId: keep.map((i) => site[i]!),
+    parcelId: keep.map((i) => pid[i] ?? ''),
+    row: Int32Array.from(keep),
+    net: Float64Array.from(keep, (i) => net[i]!),
     lngLat: keep.map((i) => (Number.isFinite(x[i]) && Number.isFinite(y[i]) ? toLngLat(x[i]!, y[i]!) : null)),
   };
 }
