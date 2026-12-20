@@ -21,6 +21,14 @@ describe('URL hash', () => {
     expect(writeHash(S)).toBe('#lens=apt&pts=20000.60000_50000.40000_100000.0&ph=2&u=usd&sel=abc%2F1');
   });
 
+  it('round-trips the map overlay, defaulting to area plans', () => {
+    expect(readHash('#lens=typ', LENSES).overlay).toBe('area_plans');
+    expect(readHash('#lens=typ&o=bogus', LENSES).overlay).toBe('area_plans');
+    const S = readHash('#lens=typ&o=alder_districts', LENSES);
+    expect(S.overlay).toBe('alder_districts');
+    expect(writeHash(S)).toBe('#lens=typ&o=alder_districts');
+  });
+
   it('clamps bad values and defaults the phase to the last', () => {
     const S = readHash('#lens=nope&pts=150000.999999_-5.-10', LENSES);
     expect(S.lens).toBe('typ');

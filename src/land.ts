@@ -8,6 +8,7 @@ import { fetchManifest } from './data/manifest';
 import { Model } from './model/model';
 import { $, css, el, key, sv, table } from './ui/dom';
 import { count, k$, pct, share } from './ui/format';
+import { readOverlay } from './config/overlays';
 import { mountLandMap, type LandClass, type LandState } from './ui/landmap';
 import { hideTip, keyTip } from './ui/tip';
 
@@ -233,7 +234,8 @@ function readHash(hash: string, cls: LandClass[]): LandState {
   const p = new URLSearchParams(hash.replace(/^#/, ''));
   const f = p.get('f') ?? 'all';
   return {
-    metric: p.get('m') === 'lvai' ? 'lvai' : 'share',
+    metric: p.get('m') === 'lvai' || p.get('m') === 'redev' ? (p.get('m') as LandState['metric']) : 'share',
+    overlay: readOverlay(p.get('o')),
     filter: cls.some((c) => c.key === f) ? f : 'all',
     sel: p.get('sel'),
   };
@@ -242,6 +244,7 @@ function readHash(hash: string, cls: LandClass[]): LandState {
 function writeHash(S: LandState): string {
   const p = new URLSearchParams();
   if (S.metric !== 'share') p.set('m', S.metric);
+  if (S.overlay !== 'area_plans') p.set('o', S.overlay);
   if (S.filter !== 'all') p.set('f', S.filter);
   if (S.sel) p.set('sel', S.sel);
   const s = p.toString();
@@ -255,7 +258,8 @@ function drawMethod(data: ParcelData, model: Model, city: number, all: ClassStat
     `The citywide land share (${share(city)}) is the land value of every taxable parcel added up, divided by all taxable value. It weights each parcel by its value, so it differs from the average of parcel shares (${share(all.mean)}), which counts every parcel once.`,
     'LVAI (land value alignment index) is a land share divided by the citywide land share. If the same total is raised from land alone, with no building exemption, every bill is multiplied by its LVAI: 1.5 means 50% more, 0.5 half as much.',
     'At any ratio between today and land only, still with no exemption, LVAI says which way a bill moves: above 1 it rises, below 1 it falls, and it moves further the further LVAI is from 1. A building exemption changes this: it favors parcels whose buildings are small next to the exemption, so some parcels with an LVAI above 1 can still pay less. The designer page models that.',
-    'On the map, a property is a site: its taxed parcels added together, so a condo building shows the land share of all its units together. With a class selected, each site and area counts only its parcels of that class. Zoomed out, area plans show their total land over their total value.',
+    'On the map, a property is a site: its taxed parcels added together, so a condo building shows the land share of all its units together. With a class selected, each site and area counts only its parcels of that class. Zoomed out, area plans or alder districts show their total land over their total value; the map can also show properties at every zoom.',
+    'The "Land > buildings" map marks built properties whose assessed land is worth more than their buildings, a common rule of thumb for when a sale for redevelopment starts to make sense. It is a rough screen, not a forecast: zoning, lot size, ownership and the market decide what actually gets built. Vacant lots (no assessed building value, much of it at the city\'s edge) would always pass, so they are shown in their own lighter shade and left out of area shares. An area\'s figure is the share of its built properties that pass, each property counted in the area of its first taxed parcel.',
     `The median-value homes are single-family, condo and 2–3 unit parcels between the 45th and 55th percentile of total value (${k$(model.typicalRange[0])} to ${k$(model.typicalRange[1])}), as on the designer page.`,
     'Land and building values are the assessor\'s estimates. The split between them is a judgment, and it matters more under a land-weighted tax than it does today. Condo units carry little assessed land, so they show very low land shares.',
     `Source: Strong Towns Madison lakehouse (${PLACE} assessor), the fact_parcels table for ${y}.`,

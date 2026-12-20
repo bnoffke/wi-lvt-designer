@@ -1,10 +1,10 @@
-// The tax-change map: area plans when zoomed out, sites (parcel shapes from the
-// stmsn PMTiles) when zoomed in. Values arrive as feature-state keyed by
+// The tax-change map: area plans (or alder districts) when zoomed out, sites
+// (parcel shapes from the stmsn PMTiles) when zoomed in, or sites at every zoom. Values arrive as feature-state keyed by
 // site_parcel_id / area name, and colors are paint expressions over that state,
 // so a recalculation never rebuilds features. Loaded lazily (its own chunk).
 import {
   Map as MaplibreMap, addProtocol, setWorkerUrl,
-  type ExpressionSpecification, type MapMouseEvent, type StyleSpecification,
+  type ExpressionSpecification, type GeoJSONSource, type MapMouseEvent, type StyleSpecification,
 } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { Protocol } from 'pmtiles';
@@ -35,9 +35,19 @@ export interface MapHooks {
 export interface MapView {
   /** Push named per-feature values (one array per name, aligned with ids); NaN clears a value. */
   setStates(source: 'sites' | 'areas', ids: string[], values: Record<string, ArrayLike<number>>): void;
-  /** Color by one value, interpolating between [value, color] stops; features without it get `none`. */
-  paint(key: string, stops: Array<[number, string]>, none?: string): void;
+  /**
+   * Color by one value, interpolating between [value, color] stops; features without
+   * it get `none`. `areaStops`, if given, color the areas on their own scale.
+   */
+  paint(key: string, stops: Array<[number, string]>, none?: string, areaStops?: Array<[number, string]>): void;
   select(siteId: string | null, lngLat?: [number, number] | null): void;
+  /** Replace the area shapes; their feature-states are cleared, so push values again. */
+  setAreas(areas: AreaShape[]): void;
+  /**
+   * `areas`: areas zoomed out, cross-fading to sites from zoom 12. `parcels`: sites
+   * at every zoom (the sites tiles start at zoom 9), areas as outlines only.
+   */
+  setOverlay(mode: 'areas' | 'parcels'): void;
   /** Resolves on the next idle (tiles loaded and drawn). */
   idle(): Promise<void>;
   resize(): void;
@@ -84,7 +94,7 @@ export async function createMapView(container: HTMLElement, sitesUrl: string, ar
   const state = (k: string) => ['boolean', ['feature-state', k], false] as unknown as ExpressionSpecification;
 
   map.addLayer({ id: 'areas-fill', type: 'fill', source: 'areas', paint: { 'fill-color': MAP_COLORS.none, 'fill-opacity': ramp(0.85, 0) } }, DATA_BEFORE);
-  map.addLayer({ id: 'sites-fill', type: 'fill', source: 'sites', 'source-layer': 'sites', paint: { 'fill-color': MAP_COLORS.none, 'fill-opacity': ramp(0, 0.92), 'fill-antialias': false } }, DATA_BEFORE);
+  map.addLayer({ id: 'sites-fill', type: 'fill', source: 'sites', 'source-layer': 'sites', minzoom: FADE_START, paint: { 'fill-color': MAP_COLORS.none, 'fill-opacity': ramp(0, 0.92), 'fill-antialias': false } }, DATA_BEFORE);
   map.addLayer({
     id: 'sites-line', type: 'line', source: 'sites', 'source-layer': 'sites', minzoom: 13.5,
     paint: { 'line-color': '#ffffff', 'line-opacity': ['interpolate', ['linear'], ['zoom'], 13.5, 0, 15, 0.55], 'line-width': ['interpolate', ['linear'], ['zoom'], 14, 0.3, 17, 1] },
@@ -94,9 +104,9 @@ export async function createMapView(container: HTMLElement, sitesUrl: string, ar
     paint: { 'line-color': '#1d3a52', 'line-opacity': ramp(0.55, 0.25), 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.8, 14, 1.6] },
   });
   map.addLayer({ id: 'areas-hover', type: 'line', source: 'areas', paint: { 'line-color': '#111418', 'line-width': ['case', state('hover'), 2.5, 0], 'line-opacity': ramp(1, 0) } });
-  map.addLayer({ id: 'sites-hover', type: 'line', source: 'sites', 'source-layer': 'sites', paint: { 'line-color': '#111418', 'line-width': ['case', state('hover'), 1.5, 0], 'line-opacity': 0.85 } });
-  map.addLayer({ id: 'sites-sel-casing', type: 'line', source: 'sites', 'source-layer': 'sites', paint: { 'line-color': '#111418', 'line-width': ['case', state('sel'), 5, 0] } });
-  map.addLayer({ id: 'sites-sel', type: 'line', source: 'sites', 'source-layer': 'sites', paint: { 'line-color': MAP_COLORS.select, 'line-width': ['case', state('sel'), 2.5, 0] } });
+  map.addLayer({ id: 'sites-hover', type: 'line', source: 'sites', 'source-layer': 'sites', minzoom: FADE_START, paint: { 'line-color': '#111418', 'line-width': ['case', state('hover'), 1.5, 0], 'line-opacity': 0.85 } });
+  map.addLayer({ id: 'sites-sel-casing', type: 'line', source: 'sites', 'source-layer': 'sites', minzoom: FADE_START, paint: { 'line-color': '#111418', 'line-width': ['case', state('sel'), 5, 0] } });
+  map.addLayer({ id: 'sites-sel', type: 'line', source: 'sites', 'source-layer': 'sites', minzoom: FADE_START, paint: { 'line-color': MAP_COLORS.select, 'line-width': ['case', state('sel'), 2.5, 0] } });
 
   // ---- hover and click ------------------------------------------------------
   let hovered: { source: string; sourceLayer?: string; id: string } | null = null;
@@ -105,8 +115,9 @@ export async function createMapView(container: HTMLElement, sitesUrl: string, ar
     if (ref) map.setFeatureState(ref, { hover: true });
     hovered = ref;
   };
+  let overlay: 'areas' | 'parcels' = 'areas';
   const pick = (e: MapMouseEvent): Hover | null => {
-    const sitesOn = map.getZoom() >= (FADE_START + FADE_END) / 2;
+    const sitesOn = overlay === 'parcels' || map.getZoom() >= (FADE_START + FADE_END) / 2;
     const f = map.queryRenderedFeatures(e.point, { layers: [sitesOn ? 'sites-fill' : 'areas-fill'] })[0];
     if (!f || f.id == null) return null;
     return sitesOn ? { kind: 'site', id: String(f.id) } : { kind: 'area', name: String(f.id) };
@@ -143,20 +154,38 @@ export async function createMapView(container: HTMLElement, sitesUrl: string, ar
         map.setFeatureState(ref, st);
       }
     },
-    paint(key, stops, none = MAP_COLORS.none) {
+    paint(key, stops, none = MAP_COLORS.none, areaStops = stops) {
       const value = ['feature-state', key] as unknown as ExpressionSpecification;
-      const color = [
+      const color = (st: Array<[number, string]>) => [
         'case', ['!=', ['typeof', value], 'number'], none,
-        ['interpolate', ['linear'], value, ...stops.flat()],
+        ['interpolate', ['linear'], value, ...st.flat()],
       ] as unknown as ExpressionSpecification;
-      map.setPaintProperty('sites-fill', 'fill-color', color);
-      map.setPaintProperty('areas-fill', 'fill-color', color);
+      map.setPaintProperty('sites-fill', 'fill-color', color(stops));
+      map.setPaintProperty('areas-fill', 'fill-color', color(areaStops));
     },
     select(siteId, lngLat) {
       if (selected) map.removeFeatureState({ source: 'sites', sourceLayer: 'sites', id: selected }, 'sel');
       selected = siteId;
       if (siteId) map.setFeatureState({ source: 'sites', sourceLayer: 'sites', id: siteId }, { sel: true });
       if (siteId && lngLat) map.flyTo({ center: lngLat, zoom: Math.max(map.getZoom(), 16), essential: true });
+    },
+    setAreas(next) {
+      map.removeFeatureState({ source: 'areas' });
+      (map.getSource('areas') as GeoJSONSource).setData({
+        type: 'FeatureCollection',
+        features: next.map((a) => ({ type: 'Feature', geometry: a.geometry, properties: { name: a.name } })),
+      });
+    },
+    setOverlay(mode) {
+      if (mode === overlay) return;
+      overlay = mode;
+      // Below its minzoom a layer fetches no tiles, so the wide low-zoom sites
+      // tiles are only downloaded when parcels are pinned.
+      const min = mode === 'parcels' ? 0 : FADE_START;
+      for (const id of ['sites-fill', 'sites-hover', 'sites-sel-casing', 'sites-sel']) map.setLayerZoomRange(id, min, 24);
+      map.setPaintProperty('sites-fill', 'fill-opacity', mode === 'parcels' ? 0.92 : ramp(0, 0.92));
+      map.setPaintProperty('areas-fill', 'fill-opacity', mode === 'parcels' ? 0 : ramp(0.85, 0));
+      map.setPaintProperty('areas-line', 'line-opacity', mode === 'parcels' ? 0.35 : ramp(0.55, 0.25));
     },
     idle: () => new Promise((r) => {
       map.once('idle', () => r());

@@ -222,6 +222,7 @@ svg text.strong { fill: var(--ink); font-weight: 600; }
 .legend .ticks { display: flex; justify-content: space-between; color: var(--ink-3); margin-top: 3px; font-variant-numeric: tabular-nums; }
 .legend .keys { display: flex; gap: 12px; margin-top: 6px; color: var(--ink-3); }
 .legend .keys i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+.legend .keys.stack { flex-direction: column; gap: 3px; }
 .map-status {
   position: absolute; left: 50%; top: 12px; transform: translateX(-50%); z-index: 3;
   display: flex; gap: 8px; align-items: center; background: var(--surface); border-radius: 999px;

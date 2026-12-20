@@ -56,11 +56,26 @@ export function lvaiStops(maxLog2: number): Array<[number, string]> {
 }
 
 /**
- * Land share of value: one green hue, light to dark. Most properties are 10–40%
- * land, so the steps are closer together there.
+ * Land share of value: reversed magma (magma(7)), pale yellow to near-black, as
+ * on the Madison Tax Map. Most properties are 10–40% land, so the steps are
+ * closer together there.
  */
-const LAND = ['#f4f1e1', '#d7e3b5', '#a9cc8a', '#6fae6a', '#3d8a55', '#1f6142', '#123b2b'];
+const LAND = ['#fcfdbf', '#feaf77', '#f1605d', '#b63679', '#721f81', '#2d1160', '#000004'];
 export const LAND_BREAKS = [0.05, 0.12, 0.2, 0.28, 0.4, 0.6, 0.9];
 export function landShareStops(): Array<[number, string]> {
   return LAND.map((c, i) => [LAND_BREAKS[i]!, c]);
 }
+
+/** Reversed magma spread evenly over [0, max]. */
+export function magmaStops(max: number): Array<[number, string]> {
+  return LAND.map((c, i) => [(i / (LAND.length - 1)) * max, c]);
+}
+
+/**
+ * Land worth more than buildings, per site: built lots that pass get the strong
+ * highlight, vacant lots (no building, so they always pass) a light tint of it,
+ * the rest a light neutral that stays apart from the cool gray of exempt ones.
+ */
+export const REDEV_COLORS = { no: '#efebe3', vacant: '#eeb1cb', yes: '#b63679' };
+/** Site values for the redev map: 0 buildings ≥ land, 1 vacant, 2 land > buildings. */
+export const REDEV_STOPS: Array<[number, string]> = [[0, REDEV_COLORS.no], [1, REDEV_COLORS.vacant], [2, REDEV_COLORS.yes]];

@@ -1,5 +1,6 @@
 // Page state, the shared context renderers receive, and the URL hash codec.
 import type { GroupStyle } from './config/groups';
+import { readOverlay, type Overlay } from './config/overlays';
 import type { ParcelData } from './data/lvt';
 import type { Agg } from './model/agg';
 import { E_MAX, type Model, type Path } from './model/model';
@@ -13,6 +14,8 @@ export interface State {
   /** Today, then one [d, e] point per phase the user added. */
   path: Path;
   unit: Unit;
+  /** What the map shows zoomed out. */
+  overlay: Overlay;
   /** Selected site on the map. */
   sel: string | null;
 }
@@ -64,7 +67,7 @@ export const clampPt = (d: number, e: number): [number, number] =>
 const TODAY: [number, number] = [0, 0];
 
 /**
- * State from a hash like `#lens=typ&pts=20000.50000_50000.25000&ph=2&u=usd&sel=...`.
+ * State from a hash like `#lens=typ&pts=20000.50000_50000.25000&ph=2&u=usd&o=parcels&sel=...`.
  * Each point in `pts` is `round(d × 1e5).exemption`; today is implied.
  */
 export function readHash(hash: string, lensKeys: string[]): State {
@@ -81,7 +84,8 @@ export function readHash(hash: string, lensKeys: string[]): State {
   const ph = parseInt(q.get('ph') ?? '', 10);
   return {
     lens, path, phase: Number.isFinite(ph) ? Math.min(Math.max(ph, 0), path.length - 1) : path.length - 1,
-    unit: q.get('u') === 'usd' || q.get('u') === 'lot' ? (q.get('u') as Unit) : 'pct', sel: q.get('sel') || null,
+    unit: q.get('u') === 'usd' || q.get('u') === 'lot' ? (q.get('u') as Unit) : 'pct',
+    overlay: readOverlay(q.get('o')), sel: q.get('sel') || null,
   };
 }
 
@@ -92,6 +96,7 @@ export function writeHash(S: State): string {
     q.push(`ph=${S.phase}`);
   }
   if (S.unit !== 'pct') q.push(`u=${S.unit}`);
+  if (S.overlay !== 'area_plans') q.push(`o=${S.overlay}`);
   if (S.sel) q.push(`sel=${encodeURIComponent(S.sel)}`);
   return '#' + q.join('&');
 }

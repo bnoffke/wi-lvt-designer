@@ -1,9 +1,11 @@
-// The map card: % / $ toggle, legend, address search, the selected property,
-// and recoloring the map when the selected phase's (ratio, exemption) changes.
+// The map card: overlay and % / $ toggles, legend, address search, the selected
+// property, and recoloring the map when the selected phase's (ratio, exemption)
+// changes.
 //
 // A recolor is: roll parcel bills up to sites and areas (~1 ms), push them as
 // feature-state (~15 ms for ~65k sites), then MapLibre applies the states and
 // repaints (~150-300 ms). While a phase dot is dragged the map waits for release.
+import { AREA_SETS, type AreaSet, type Overlay } from '../config/overlays';
 import { readColumns, remote, strs } from '../data/assets';
 import { loadAddresses, searchAddresses, siteGroups, type AddressIndex } from '../data/lvt';
 import { asset, type Manifest } from '../data/manifest';
@@ -43,9 +45,16 @@ export function mountMapCard(ctx: Ctx, manifest: Manifest, onState: () => void):
   let siteAddr: Map<string, string> | null = null;
 
   const siteBufs: Rollup = { n: data.siteIds.length, today: new Float64Array(data.siteIds.length), plan: new Float64Array(data.siteIds.length) };
-  const areaBufs: Rollup = { n: data.areaNames.length, today: new Float64Array(data.areaNames.length), plan: new Float64Array(data.areaNames.length) };
   const siteIndex = new Map(data.siteIds.map((s, i) => [s, i]));
-  const areaIndex = new Map(data.areaNames.map((s, i) => [s, i]));
+  const bufs = (n: number): Rollup => ({ n, today: new Float64Array(n), plan: new Float64Array(n) });
+  /** Per area set: names, each taxed parcel's index (-1 none), roll-up buffers, lot areas. */
+  const sets: Record<AreaSet, { names: string[]; of: Int32Array; index: Map<string, number>; r: Rollup; lot: Float64Array }> = {
+    area_plans: { names: data.areaNames, of: data.area, index: new Map(data.areaNames.map((s, i) => [s, i])), r: bufs(data.areaNames.length), lot: new Float64Array(data.areaNames.length) },
+    alder_districts: { names: data.alderNames, of: data.alder, index: new Map(data.alderNames.map((s, i) => [s, i])), r: bufs(data.alderNames.length), lot: new Float64Array(data.alderNames.length) },
+  };
+  /** The area set picked (kept while parcels are shown), and the one the map holds. */
+  let areaSet: AreaSet = S.overlay === 'parcels' ? 'area_plans' : S.overlay;
+  let shownSet: AreaSet | null = null;
 
   // The $ scale is fixed for the whole page (the 75th percentile of changes at
   // land only, where they are largest), so colors compare across phases.
@@ -57,12 +66,13 @@ export function mountMapCard(ctx: Ctx, manifest: Manifest, onState: () => void):
     return niceCeil(dv[Math.floor(dv.length * 0.75)] ?? 1000);
   })();
 
-  // Lot area of each area plan: the sum of its sites' lots (a site counts toward
-  // the area of its first taxed parcel).
-  const siteArea = new Int32Array(data.siteIds.length).fill(-1);
-  for (let k = 0; k < data.site.length; k++) if (siteArea[data.site[k]!]! < 0) siteArea[data.site[k]!] = data.area[k]!;
-  const areaLot = new Float64Array(data.areaNames.length);
-  siteArea.forEach((a, s) => { if (a >= 0) areaLot[a] = areaLot[a]! + data.siteLot[s]!; });
+  // Lot area of each area: the sum of its sites' lots (a site counts toward the
+  // area of its first taxed parcel).
+  for (const x of Object.values(sets)) {
+    const siteArea = new Int32Array(data.siteIds.length).fill(-1);
+    for (let k = 0; k < data.site.length; k++) if (siteArea[data.site[k]!]! < 0) siteArea[data.site[k]!] = x.of[k]!;
+    siteArea.forEach((a, s) => { if (a >= 0) x.lot[a] = x.lot[a]! + data.siteLot[s]!; });
+  }
 
   // Tax per sq ft of lot is skewed (a tower pays 100× a house per sq ft), so its
   // scale steps through quantiles of today's and land-only values pooled; it is
@@ -77,6 +87,33 @@ export function mountMapCard(ctx: Ctx, manifest: Manifest, onState: () => void):
     return sequentialStops(quantileBreaks(v, [0.02, 0.15, 0.35, 0.55, 0.75, 0.9, 0.98]));
   })();
   const perSqft = (v: number) => (v >= 10 ? '$' + v.toFixed(0) : '$' + v.toFixed(2));
+
+  // ---- overlay toggle ------------------------------------------------------
+  const overlayButtons = [...document.querySelectorAll<HTMLButtonElement>('#overlay button')];
+  overlayButtons.forEach((b) => b.addEventListener('click', () => {
+    S.overlay = b.dataset.o as Overlay;
+    applyOverlay();
+    onState();
+  }));
+
+  /** Point the map at the picked overlay, loading an area set's shapes once. */
+  let areaReq = 0;
+  function applyOverlay() {
+    overlayButtons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.o === S.overlay)));
+    if (S.overlay !== 'parcels') areaSet = S.overlay;
+    subtitle();
+    if (!view) return;
+    view.setOverlay(S.overlay === 'parcels' ? 'parcels' : 'areas');
+    if (shownSet === areaSet) return;
+    const want = areaSet, req = ++areaReq;
+    void loadAreaSet(manifest, want).then((shp) => {
+      if (req !== areaReq || !view) return;
+      view.setAreas(shp);
+      shownSet = want;
+      applied = '';
+      recolor();
+    }).catch((e) => console.error(e));
+  }
 
   // ---- unit toggle and legend ---------------------------------------------
   const unitButtons = [...document.querySelectorAll<HTMLButtonElement>('#unit button')];
@@ -108,9 +145,15 @@ export function mountMapCard(ctx: Ctx, manifest: Manifest, onState: () => void):
     unitButtons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.unit === S.unit)));
     legend();
     view?.paint(S.unit === 'pct' ? 'c' : S.unit === 'usd' ? 'u' : 's', stopsFor());
+    subtitle();
+  }
+
+  function subtitle() {
+    const areas = S.overlay === 'parcels' ? '' : AREA_SETS[S.overlay].plural;
     $('map-sub').textContent = S.unit === 'lot'
-      ? "Each property's modeled tax divided by its lot area, on one scale for every phase. Weighting the tax toward land makes it follow location, so neighbors look more alike. Zoomed out, area plans show their total tax over their total lot area."
-      : "Change in each property's tax from today. Zoomed out, area plans show the change for all their parcels.";
+      ? "Each property's modeled tax divided by its lot area, on one scale for every phase. Weighting the tax toward land makes it follow location, so neighbors look more alike."
+        + (areas ? ` Zoomed out, ${areas} show their total tax over their total lot area.` : '')
+      : "Change in each property's tax from today." + (areas ? ` Zoomed out, ${areas} show the change for all their parcels.` : '');
   }
 
   // ---- recolor ---------------------------------------------------------------
@@ -118,14 +161,17 @@ export function mountMapCard(ctx: Ctx, manifest: Manifest, onState: () => void):
     timer = 0;
     if (!view) return;
     const [d, e] = S.path[S.phase]!;
-    const k = `${d}|${e}`;
+    const k = `${d}|${e}|${shownSet}`;
     if (k === applied) return;
     applied = k;
     const t0 = performance.now();
     rollup(model, data.land, data.impr, data.site, siteBufs.n, d, e, siteBufs);
-    rollup(model, data.land, data.impr, data.area, areaBufs.n, d, e, areaBufs);
     push('sites', data.siteIds, siteBufs, data.siteLot);
-    push('areas', data.areaNames, areaBufs, areaLot);
+    for (const [key, x] of Object.entries(sets)) {
+      // Both sets are rolled up (hover reads the shown one), only the shown one is pushed.
+      rollup(model, data.land, data.impr, x.of, x.r.n, d, e, x.r);
+      if (key === shownSet) push('areas', x.names, x.r, x.lot);
+    }
     perf.recolorMs = performance.now() - t0;
     perf.recolors++;
     void view.idle().then(() => {
@@ -136,7 +182,7 @@ export function mountMapCard(ctx: Ctx, manifest: Manifest, onState: () => void):
     picked();
   }
 
-  const cBuf = new Float64Array(Math.max(siteBufs.n, areaBufs.n));
+  const cBuf = new Float64Array(Math.max(siteBufs.n, sets.area_plans.r.n, sets.alder_districts.r.n));
   const uBuf = new Float64Array(cBuf.length);
   const sBuf = new Float64Array(cBuf.length);
   function push(source: 'sites' | 'areas', ids: string[], r: Rollup, lot: Float64Array) {
@@ -155,7 +201,7 @@ export function mountMapCard(ctx: Ctx, manifest: Manifest, onState: () => void):
   function schedule() {
     if (!view || timer) return;
     const [d, e] = S.path[S.phase]!;
-    if (`${d}|${e}` === applied) return;
+    if (`${d}|${e}|${shownSet}` === applied) return;
     if (ctx.dragging()) {
       status.hidden = false;
       status.replaceChildren('Release to update the map');
@@ -175,9 +221,9 @@ export function mountMapCard(ctx: Ctx, manifest: Manifest, onState: () => void):
     if (!h) return hideTip();
     const yr = S.phase === 0 ? 'Today' : `Phase ${S.phase}`;
     if (h.kind === 'area') {
-      const i = areaIndex.get(h.name);
-      if (i === undefined) return hideTip();
-      const t = areaBufs.today[i]!, p = areaBufs.plan[i]!, a = areaLot[i]!;
+      const set = shownSet ? sets[shownSet] : null, i = set?.index.get(h.name);
+      if (!set || i === undefined) return hideTip();
+      const t = set.r.today[i]!, p = set.r.plan[i]!, a = set.lot[i]!;
       if (S.unit === 'lot' && a > 0) return showTip(x, y, h.name, [[perSqft(p / a), `per sq ft of lot, ${yr.toLowerCase()}`], [perSqft(t / a), 'today']]);
       return showTip(x, y, h.name, [[pct(p / t - 1, 1), `all parcels, ${yr.toLowerCase()}`], [dusd(p - t), 'a year in total']]);
     }
@@ -265,12 +311,15 @@ export function mountMapCard(ctx: Ctx, manifest: Manifest, onState: () => void):
   const t0 = performance.now();
   void (async () => {
     try {
-      const [{ createMapView }, areas] = await Promise.all([import('../map/map'), loadAreas(manifest)]);
+      const first = areaSet;
+      const [{ createMapView }, areas] = await Promise.all([import('../map/map'), loadAreaSet(manifest, first)]);
       view = await createMapView($('map'), manifest.layers.sites.url, areas, {
         hover: onHover,
         click: (id) => select(id),
       });
+      shownSet = first;
       perf.map = view.raw;
+      applyOverlay();
       paint();
       recolor();
       if (S.sel) {
@@ -293,8 +342,11 @@ export function mountMapCard(ctx: Ctx, manifest: Manifest, onState: () => void):
   })();
   addEventListener('resize', () => view?.resize());
 
+  applyOverlay();
+
   return {
     update() {
+      applyOverlay();
       schedule();
       legend();
       if (S.sel) picked();
@@ -302,11 +354,22 @@ export function mountMapCard(ctx: Ctx, manifest: Manifest, onState: () => void):
   };
 }
 
-export async function loadAreas(m: Manifest): Promise<AreaShape[]> {
-  const a = asset(m, 'fact_area_plans');
+const shapeCache = new Map<AreaSet, Promise<AreaShape[]>>();
+/** An area set's shapes, fetched once per page. */
+export function loadAreaSet(m: Manifest, k: AreaSet): Promise<AreaShape[]> {
+  let p = shapeCache.get(k);
+  if (!p) shapeCache.set(k, (p = loadAreas(m, AREA_SETS[k].model, AREA_SETS[k].field)));
+  return p;
+}
+
+/** Area shapes from a web asset: area plans by default, or alder districts. */
+export async function loadAreas(
+  m: Manifest, model = 'fact_area_plans', nameField = 'area_plan_name',
+): Promise<AreaShape[]> {
+  const a = asset(m, model);
   if (!a) return [];
-  const c = await readColumns(await remote(a), ['area_plan_name', 'geom_4326_geojson']);
-  const names = strs(c.col('area_plan_name'), c.n), geo = c.col('geom_4326_geojson');
+  const c = await readColumns(await remote(a), [nameField, 'geom_4326_geojson']);
+  const names = strs(c.col(nameField), c.n), geo = c.col('geom_4326_geojson');
   const out: AreaShape[] = [];
   for (let i = 0; i < c.n; i++) {
     const raw = geo?.[i];

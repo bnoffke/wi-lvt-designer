@@ -9,7 +9,7 @@ import { toLngLat } from './proj';
 
 export const PARCEL_COLUMNS = [
   'parcel_year', 'site_parcel_id', 'use_group', 'current_land_value', 'current_improvement_value',
-  'net_taxes', 'in_tax_roll', 'area_plan_name', 'lot_size',
+  'net_taxes', 'in_tax_roll', 'area_plan_name', 'alder_district_name', 'lot_size',
 ];
 
 export interface ParcelData {
@@ -33,9 +33,12 @@ export interface ParcelData {
   areaNames: string[];
   /** -1 when the parcel has no area plan. */
   area: Int32Array;
+  alderNames: string[];
+  /** -1 when the parcel has no alder district. */
+  alder: Int32Array;
 }
 
-const CACHE_VERSION = 'v2';
+const CACHE_VERSION = 'v3';
 
 export async function loadParcels(m: Manifest): Promise<ParcelData> {
   const a = asset(m, 'fact_parcels');
@@ -62,6 +65,7 @@ export function parcelsFromColumns(n: number, col: (name: string) => ArrayLike<u
   const groups = strs(col('use_group'), n);
   const sites = strs(col('site_parcel_id'), n);
   const areas = strs(col('area_plan_name'), n);
+  const alders = strs(col('alder_district_name'), n);
   const years = f64(col('parcel_year'), n);
   const lot = f64(col('lot_size'), n);
 
@@ -75,7 +79,7 @@ export function parcelsFromColumns(n: number, col: (name: string) => ArrayLike<u
   }
   const labels = orderLabels(keep.map((i) => groups[i]!));
   const labelIdx = new Map(labels.map((l, k) => [l, k]));
-  const siteIdx = new Map<string, number>(), areaIdx = new Map<string, number>();
+  const siteIdx = new Map<string, number>(), areaIdx = new Map<string, number>(), alderIdx = new Map<string, number>();
   const out: ParcelData = {
     year: Math.max(...years.filter(Number.isFinite)),
     levy, total: n, labels,
@@ -84,6 +88,7 @@ export function parcelsFromColumns(n: number, col: (name: string) => ArrayLike<u
     impr: new Float64Array(keep.length),
     siteIds: [], site: new Int32Array(keep.length), siteLot: new Float64Array(0),
     areaNames: [], area: new Int32Array(keep.length),
+    alderNames: [], alder: new Int32Array(keep.length),
   };
   keep.forEach((i, k) => {
     out.group[k] = labelIdx.get(groups[i]!)!;
@@ -99,6 +104,13 @@ export function parcelsFromColumns(n: number, col: (name: string) => ArrayLike<u
       let ai = areaIdx.get(a);
       if (ai === undefined) { ai = out.areaNames.length; areaIdx.set(a, ai); out.areaNames.push(a); }
       out.area[k] = ai;
+    }
+    const d = alders[i];
+    if (d == null) out.alder[k] = -1;
+    else {
+      let di = alderIdx.get(d);
+      if (di === undefined) { di = out.alderNames.length; alderIdx.set(d, di); out.alderNames.push(d); }
+      out.alder[k] = di;
     }
   });
   out.siteLot = new Float64Array(out.siteIds.length);
