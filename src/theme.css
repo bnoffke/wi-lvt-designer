@@ -178,6 +178,8 @@ svg text.strong { fill: var(--ink); font-weight: 600; }
 .legend-row .at { color: var(--ink-2); font-weight: 600; }
 .key { width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex: none; }
 .key.line { height: 2.5px; width: 14px; border-radius: 2px; }
+.key.line.dash { background: repeating-linear-gradient(90deg, var(--ink-3) 0 5px, transparent 5px 8px); }
+.plot .empty { margin: 8px 0 16px; color: var(--ink-3); font-size: 14px; }
 .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(460px, 100%), 1fr)); gap: 0 20px; }
 
 /* ---- editor -------------------------------------------------------------- */

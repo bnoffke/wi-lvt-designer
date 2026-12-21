@@ -7,6 +7,7 @@ import { findProperty, propertyAt, type Property } from './data/property';
 import { fetchManifest } from './data/manifest';
 import { E_MAX, Model } from './model/model';
 import { clampPt, MAX_PHASES, phaseName, PROP, readHash, writeHash, type Ctx, type Group, type Lens, type State } from './state';
+import { drawAdded } from './ui/added';
 import { drawLines, drawPays, drawQuint } from './ui/charts';
 import { $, $input, el } from './ui/dom';
 import { usd } from './ui/format';
@@ -231,7 +232,7 @@ async function boot() {
       : `Your path has ${n} phase${n > 1 ? 's' : ''}. Double-click the grid to add phase ${n + 1}. The link in the address bar saves this path.`;
     drawMatrix(ctx); drawEditor(); matrixTable(ctx); drawTiles(ctx);
     map?.update();
-    drawLines(ctx); drawPays(ctx); drawShift(ctx); drawQuint(ctx);
+    drawLines(ctx); drawPays(ctx); drawAdded(ctx); drawShift(ctx); drawQuint(ctx);
     if (!isDragging()) saveHash();
   }
 

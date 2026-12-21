@@ -28,6 +28,13 @@ home-value quintiles mark the property. A vacant lot pays more everywhere on the
 condo unit can pay less everywhere, so those have no no-change line; the note above the grid says so.
 A single-parcel site picked on the map offers **Shade the grid for this property**.
 
+**Adding homes on the lot** charts, for the selected phase, how the property's yearly bill compares with
+today's one rate as it adds homes on the same lot (a backyard ADU, a duplex or fourplex conversion), by the
+assessed value they add (the median-value home's average parcel when no property is
+picked), next to the same ratio with no exemption. Land and the phase's rates stay fixed. The line is
+straight once the building is past the exemption and bends where it crosses it; with no exemption it
+crosses zero where the property's land share falls to the citywide share, at any ratio.
+
 The grid shades the change for the chosen lens. Its solid black line is where that lens pays the same
 as today, and dashed colored lines mark the same for the median-value home (residential parcels
 between the 45th and 55th percentile of total value), single-family, condos, apartments and
