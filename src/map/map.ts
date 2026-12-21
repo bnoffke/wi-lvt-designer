@@ -80,6 +80,10 @@ export async function createMapView(container: HTMLElement, sitesUrl: string, ar
   });
   map.touchZoomRotate.disableRotation();
   await new Promise<void>((r) => map.once('load', () => r()));
+  // The credits open expanded; on a phone they sit under the legend, so start them folded to their (i) button.
+  if (container.clientWidth < 560) {
+    map.once('idle', () => container.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'));
+  }
 
   map.addSource('areas', {
     type: 'geojson', promoteId: 'name',

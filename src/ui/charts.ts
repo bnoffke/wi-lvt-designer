@@ -57,7 +57,9 @@ function xPhases(ctx: Ctx, s: SVGElement, X: (i: number) => number, y: number, n
 export function drawLines(ctx: Ctx): void {
   const { S, model } = ctx;
   const SERIES = series(ctx);
-  const host = $('lines'), W = host.clientWidth, n = S.path.length - 1, m = { l: 48, r: 128, t: 12, b: 28 }, w = W - m.l - m.r, h = 300;
+  // On a phone the end labels would take 40% of the width: the legend carries the values instead.
+  const host = $('lines'), W = host.clientWidth, small = W < 560, n = S.path.length - 1;
+  const m = { l: 44, r: small ? 14 : 128, t: 12, b: 28 }, w = W - m.l - m.r, h = small ? 240 : 300;
   const vals = SERIES.map((x) => S.path.map(([d, e]) => model.change(x.agg, d, e)));
   const all = vals.flat();
   const lo = Math.min(-0.6, Math.floor(Math.min(...all) * 5) / 5), hi = Math.max(0.4, Math.ceil(Math.max(...all) * 5) / 5);
@@ -80,12 +82,14 @@ export function drawLines(ctx: Ctx): void {
     s.append(sv('path', { d: vals[i]!.map((v, k) => `${k ? 'L' : 'M'}${X(k)},${Y(v)}`).join(''), fill: 'none', stroke: c, 'stroke-width': x.width ?? 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
     s.append(sv('circle', { cx: X(S.phase), cy: Y(vals[i]![S.phase]!), r: 5, fill: c, stroke: css('--surface'), 'stroke-width': 2 }));
   });
-  ends.forEach((o) => s.append(sv('text', { x: X(n) + 10, y: o.y + 4 }, `${o.name.replace('Median-value', 'Median')} ${pct(vals[o.i]![n]!)}`)));
+  if (!small) ends.forEach((o) => s.append(sv('text', { x: X(n) + 10, y: o.y + 4 }, `${o.name.replace('Median-value', 'Median')} ${pct(vals[o.i]![n]!)}`)));
   xPhases(ctx, s, X, m.t + h + 20, n, W);
   phaseHits(ctx, s, 'lines', n, X, n ? w / n : w, m, h, (i) => SERIES.map((x, k) => [pct(vals[k]![i]!, 1), x.name, css(x.color)] as TipRow));
   host.replaceChildren(s);
   const sp = shownProperty(ctx);
-  $('lines-legend').replaceChildren(...SERIES.map((x) => el('span', {}, key(`var(${x.color})`, true), x.name === 'This property' && sp ? `This property (${sp.p.addr})` : x.name)));
+  const at = small && n ? [el('span', { class: 'at' }, `${phaseName(S.phase)}:`)] : [];
+  $('lines-legend').replaceChildren(...at, ...SERIES.map((x, i) => el('span', {}, key(`var(${x.color})`, true),
+    (x.name === 'This property' && sp && !small ? `This property (${sp.p.addr})` : x.name) + (at.length ? ` ${pct(vals[i]![S.phase]!) || '0%'}` : ''))));
   const cols: Array<[string, Agg]> = [...(sp ? [['This property', sp.agg] as [string, Agg]] : []), ...(model.homes.n ? [['Median-value home', model.typical] as [string, Agg]] : []), ...ctx.groups.map((g) => [g.name, g.agg] as [string, Agg])];
   table('lines-table', ['Phase', 'Ratio', 'Exemption', ...cols.map((c) => c[0])],
     S.path.map(([d, e], i) => [i ? String(i) : 'Today', ratioText(d), exText(e), ...cols.map((c) => pct(model.change(c[1], d, e), 1))]),
@@ -95,7 +99,8 @@ export function drawLines(ctx: Ctx): void {
 export function drawPays(ctx: Ctx): void {
   const { S, model } = ctx;
   const stack = [...ctx.groups].sort((a, b) => a.style.stack - b.style.stack);
-  const host = $('pays'), W = host.clientWidth, n = S.path.length - 1, m = { l: 48, r: 128, t: 12, b: 28 }, w = W - m.l - m.r, h = 300;
+  const host = $('pays'), W = host.clientWidth, small = W < 560, n = S.path.length - 1;
+  const m = { l: 44, r: small ? 14 : 128, t: 12, b: 28 }, w = W - m.l - m.r, h = small ? 240 : 300;
   const band = w / (n + 1), bw = Math.min(24, band * 0.7);
   const X = (i: number) => m.l + (i + 0.5) * band, Y = (v: number) => m.t + (1 - v) * h;
   const sh = S.path.map(([d, e]) => new Map(stack.map((g) => [g.key, model.tax(g.agg, d, e) / model.levy])));
@@ -111,7 +116,7 @@ export function drawPays(ctx: Ctx): void {
     for (const g of stack) {
       const v = sh[i]!.get(g.key)!, y1 = Y(acc + v), y0 = Y(acc);
       s.append(sv('rect', { x: X(i) - bw / 2, y: y1 + 1, width: bw, height: Math.max(0, y0 - y1 - 2), fill: css(g.style.color) }));
-      if (i === n) {
+      if (i === n && !small) {
         lastLab = Math.min((y0 + y1) / 2 + 4, lastLab - 14);
         s.append(sv('text', { x: X(n) + bw / 2 + 10, y: lastLab }, `${g.name.replace(' homes', '')} ${Math.round(v * 100)}%`));
       }
@@ -121,7 +126,8 @@ export function drawPays(ctx: Ctx): void {
   xPhases(ctx, s, X, m.t + h + 20, n, W);
   phaseHits(ctx, s, 'pays', n, X, band, m, h, (i) => [...stack].reverse().map((g) => [share(sh[i]!.get(g.key)!), g.name, css(g.style.color)] as TipRow));
   host.replaceChildren(s);
-  $('pays-legend').replaceChildren(...[...stack].reverse().map((g) => el('span', {}, key(`var(${g.style.color})`), g.name)));
+  $('pays-legend').replaceChildren(...(small ? [el('span', { class: 'at' }, `${phaseName(S.phase)}:`)] : []),
+    ...[...stack].reverse().map((g) => el('span', {}, key(`var(${g.style.color})`), g.name + (small ? ` ${Math.round(sh[S.phase]!.get(g.key)! * 100)}%` : ''))));
   table('pays-table', ['Phase', ...ctx.groups.map((g) => g.name)],
     sh.map((r, i) => [i ? String(i) : 'Today', ...ctx.groups.map((g) => share(r.get(g.key)!))]),
     { cls: (i) => (i === S.phase ? 'sel' : '') });

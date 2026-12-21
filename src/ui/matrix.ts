@@ -147,11 +147,13 @@ export function drawMatrix(ctx: Ctx): void {
   /** Label boxes in pixels, so labels never overlap. */
   const boxes: Array<[number, number, number, number]> = [];
   const free = (x: number, y: number, bw: number) => boxes.every(([a, b, c, d]) => x + bw < a || x > c || y + 16 < b || y > d);
+  // Labels keep clear of the phase dots.
+  for (const [d, e] of S.path) boxes.push([X(d) - 13, Y(e) - 13, X(d) + 13, Y(e) + 13]);
   const ink = css('--ink'), surface = css('--surface');
   // One property's lines are labelled in dollars a year, and go past +60% (a vacant lot can triple).
   const t0 = lens && isProp ? ctx.model.tax(lens.agg, 0, 0) : 0;
   const levels = !lens ? [] : isProp ? [0, -0.4, -0.3, -0.2, -0.1, 0.1, 0.2, 0.3, 0.4, 0.6, 1, 1.5, 2] : [0, -0.4, -0.3, -0.2, -0.1, 0.1, 0.2, 0.3, 0.4];
-  const label = (lv: number) => (lv === 0 ? 'no change' : isProp ? `${dusd(lv * t0)}/yr` : pct(lv));
+  const label = (lv: number) => (lv === 0 ? 'no change' : isProp ? `${dusd(lv * t0)}${small ? '' : '/yr'}` : pct(lv));
   for (const lv of levels) {
     let segs = contour(ctx, lens!.key, lens!.agg, lv);
     // Every lens is at zero at today's corner; a line that only touches it isn't one.
@@ -161,15 +163,19 @@ export function drawMatrix(ctx: Ctx): void {
       d: segs.map(([a, b]) => `M${X(a[0])},${Y(a[1] * E_MAX)}L${X(b[0])},${Y(b[1] * E_MAX)}`).join(''),
       fill: 'none', stroke: ink, 'stroke-width': lv === 0 ? 2 : 1, opacity: lv === 0 ? 0.85 : 0.25, 'pointer-events': 'none',
     }));
+    // Centered on the line, but kept inside the plot and off other labels and the dots.
+    const bw = label(lv).length * 7;
+    const lx = (p: Pt) => Math.min(Math.max(X(p[0]), m.l + bw / 2 + 4), m.l + w - bw / 2 - 4);
     const cand = segs.map((q) => q[0]).filter((p) => p[0] > 0.05 && p[0] < 0.94 && p[1] > 0.08 && p[1] < 0.94)
       .sort((a, b) => Math.abs(a[1] - 0.8) - Math.abs(b[1] - 0.8))
-      .find((p) => placed.every((o) => Math.hypot((o[0] - p[0]) * w, (o[1] - p[1]) * h) > 40));
+      .find((p) => placed.every((o) => Math.hypot((o[0] - p[0]) * w, (o[1] - p[1]) * h) > 40)
+        && free(lx(p) - bw / 2 - 4, Y(p[1] * E_MAX) - 10, bw + 8));
     if (cand) {
       placed.push(cand);
-      const bw = label(lv).length * 7.5;
-      boxes.push([X(cand[0]) - bw / 2 - 4, Y(cand[1] * E_MAX) - 10, X(cand[0]) + bw / 2 + 4, Y(cand[1] * E_MAX) + 8]);
+      const x = lx(cand);
+      boxes.push([x - bw / 2 - 4, Y(cand[1] * E_MAX) - 10, x + bw / 2 + 4, Y(cand[1] * E_MAX) + 8]);
       s.append(sv('text', {
-        class: lv === 0 ? 'strong' : '', x: X(cand[0]), y: Y(cand[1] * E_MAX) + 4, 'text-anchor': 'middle',
+        class: lv === 0 ? 'strong' : '', x, y: Y(cand[1] * E_MAX) + 4, 'text-anchor': 'middle',
         style: 'fill:var(--ink);paint-order:stroke;stroke:var(--surface);stroke-width:3px;stroke-opacity:.65;pointer-events:none',
       }, label(lv)));
     }
@@ -180,7 +186,7 @@ export function drawMatrix(ctx: Ctx): void {
   for (const g of zeroLines(ctx)) {
     const segs = contour(ctx, g.key, g.agg, 0).filter(([a, b]) => !(near0(a) && near0(b))), color = css(g.color);
     const always = segs.length ? '' : ctx.model.change(g.agg, 0.5, E_MAX / 2) < 0 ? 'less' : 'more';
-    zl.push(el('span', {}, el('i', { class: 'key line', style: `width:18px;background:repeating-linear-gradient(90deg,var(${g.color}) 0 6px,transparent 6px 9px)` }), always ? `${g.name}: pay ${always} everywhere on the grid` : `${g.name}: no change`));
+    zl.push(el('span', {}, el('i', { class: 'key line', style: `width:18px;background:repeating-linear-gradient(90deg,var(${g.color}) 0 6px,transparent 6px 9px)` }), always ? `${g.name} (pay ${always} everywhere)` : g.name));
     if (!segs.length) continue;
     const d = segs.map(([a, b]) => `M${X(a[0])},${Y(a[1] * E_MAX)}L${X(b[0])},${Y(b[1] * E_MAX)}`).join('');
     s.append(
@@ -199,7 +205,7 @@ export function drawMatrix(ctx: Ctx): void {
       }, g.name));
     }
   }
-  $('zero-legend').replaceChildren(...zl);
+  $('zero-legend').replaceChildren(...(zl.length ? [el('span', { class: 'at' }, 'Pays the same as today along:')] : []), ...zl);
 
   if (!lens) {
     const p = ctx.prop;

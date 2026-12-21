@@ -175,6 +175,7 @@ svg text.strong { fill: var(--ink); font-weight: 600; }
 .ramp { width: 160px; height: 8px; border-radius: 4px; background: linear-gradient(90deg, var(--neg), var(--mid), var(--pos)); }
 .legend-row { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--ink-3); margin-bottom: 8px; }
 .legend-row span { display: inline-flex; align-items: center; gap: 6px; }
+.legend-row .at { color: var(--ink-2); font-weight: 600; }
 .key { width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex: none; }
 .key.line { height: 2.5px; width: 14px; border-radius: 2px; }
 .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(460px, 100%), 1fr)); gap: 0 20px; }
@@ -299,6 +300,28 @@ details .scroll { margin-top: 8px; }
   .map-tools { width: 100%; }
   .search { flex: 1 1 200px; }
   .map-wrap .legend { width: 190px; }
+  /* Fields take the full width; the three buttons share one row. */
+  .controls { gap: 10px 8px; }
+  .controls .ctl { flex: 1 1 100%; }
+  .controls > button { flex: 1 1 auto; padding: 6px 8px; }
+  #prop-ctl .search { flex: none; }
+  #prop-ctl .search input { width: 100%; }
+  /* An odd tile out fills its row instead of leaving a hole. */
+  .tile.wide { grid-column: span 2; }
+  /* Tables: tighter cells, and the row label stays put while the rest scrolls. */
+  th, td { padding: 6px 7px; }
+  .scroll th:first-child, .scroll td:first-child { position: sticky; left: 0; z-index: 1; background: var(--surface); box-shadow: 1px 0 0 var(--grid); }
+  .scroll tr.sel td:first-child { background: var(--lake-50); }
+  /* The levy shift keeps class, both shares and the change. */
+  #shift th:nth-child(2), #shift td:nth-child(2), #shift th:nth-child(3), #shift td:nth-child(3),
+  #shift th:nth-child(4), #shift td:nth-child(4), #shift th:nth-child(6), #shift td:nth-child(6),
+  #shift th:nth-child(8), #shift td:nth-child(8) { display: none; }
+  #shift th { white-space: normal; }
+  /* Quintiles: the bars show the change, so the table keeps range, bill and rate. */
+  #quint-table th:nth-child(3), #quint-table td:nth-child(3), #quint-table th:nth-child(4), #quint-table td:nth-child(4),
+  #quint-table th:nth-child(5), #quint-table td:nth-child(5) { display: none; }
+  .legend-row { gap: 2px 12px; font-size: 12.5px; }
+  .map-wrap { height: min(60vh, 460px); }
 }
 
 /* ---- phase grid ---------------------------------------------------------- */

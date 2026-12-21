@@ -35,6 +35,9 @@ export function drawTiles(ctx: Ctx): void {
     const c = model.change(g.agg, d, e);
     tiles.push([g.name, pct(c), `${word(c)} in total`]);
   }
+  // Two columns on phones (the property tile takes both): a last tile alone on its row spans it.
+  const cells = tiles.length + (sp ? 1 : 0);
+  if (cells % 2) tiles[tiles.length - 1]![3] = 'wide';
   $('tiles').replaceChildren(...tiles.map(([l, v, s, c]) => el('div', { class: c ? `tile ${c}` : 'tile' }, el('div', { class: 'l' }, l), el('div', { class: 'v' }, v), el('div', { class: 'd' }, s))));
 }
 
@@ -52,7 +55,7 @@ export function drawShift(ctx: Ctx): void {
   rows.push(row('Total', model.total));
   const extra = model.homes.n ? 2 : 1;
   const cap = when[0]!.toUpperCase() + when.slice(1);
-  table('shift', ['Class', 'Parcels', 'Land share', 'Today', 'Share', cap, 'Share', 'Shift', 'Change'], rows,
+  table('shift', ['Class', 'Parcels', 'Land share', 'Today', 'Share today', cap, S.phase === 0 ? 'Share' : `Share, ${when}`, 'Shift', 'Change'], rows,
     { cls: (i) => (i >= rows.length - extra ? 'total' : '') });
 }
 
