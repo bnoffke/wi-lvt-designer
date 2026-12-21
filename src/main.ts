@@ -196,8 +196,19 @@ async function boot() {
     navigator.clipboard?.writeText(location.href).then(() => done('Copied'), () => done('Copy from the address bar'))
       ?? done('Copy from the address bar');
   });
+  /** Forget the property lens's parcel (another lens was picked), and its map selection with it. */
+  function clearProperty(deselect: boolean) {
+    if (deselect && prop.p && S.sel === prop.p.site) {
+      if (map) map.select(null); else S.sel = null;
+    }
+    ++propReq;
+    Object.assign(prop, { pid: null, loading: false, p: null, missing: false });
+    S.prop = null;
+    propSearch.set('');
+  }
   $('lens').addEventListener('change', () => {
     S.lens = ($('lens') as HTMLSelectElement).value;
+    if (S.lens !== PROP) clearProperty(true);
     update();
     if (S.lens === PROP && !prop.p) propSearch.input.focus();
   });
@@ -238,7 +249,7 @@ async function boot() {
   addEventListener('hashchange', () => {
     const next = readHash(location.hash, lensKeys);
     Object.assign(S, next);
-    S.prop ??= prop.pid; // remember the property while another lens is shown
+    if (S.lens !== PROP) clearProperty(false); // the URL already says what is selected
     update();
   });
   let lastW = innerWidth;

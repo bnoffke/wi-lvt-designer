@@ -14,7 +14,7 @@ export const PROP = 'prop';
 export interface State {
   /** A lens key, or PROP for the property in `prop`. */
   lens: string;
-  /** fact_parcels.parcel_id of the property lens; kept while another lens is shown. */
+  /** fact_parcels.parcel_id of the property lens; cleared when another lens is picked. */
   prop: string | null;
   /** Selected phase: an index into path (0 is today). */
   phase: number;
