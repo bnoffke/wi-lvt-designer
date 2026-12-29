@@ -124,7 +124,7 @@ src/model/    Agg (exact B(E) from sorted improvements), Model (rates, changes),
               TenureModel (homes by renter/owner)
 src/data/     manifest, web-asset reader (hyparquet), parcel loader, IndexedDB cache, EPSG:8193 projection, ACS figures by area
 src/map/      MapLibre map (lazy chunk), colors, basemap
-src/ui/       matrix (phase grid), charts, tiles/tables/method, map card (legend, search, selected property)
+src/ui/       matrix (phase grid), toc (jump links), charts, tiles/tables/method, map card (legend, search, selected property)
 src/state.ts  page state (phases) and URL hash
 src/wi_lvt_designer/  Python reference model (model.py) and loader (data.py)
 scripts/      dev-assets.py, model_fixtures.py (writes tests/fixtures/model.json), land_share_scatter.py

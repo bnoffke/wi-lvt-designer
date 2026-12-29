@@ -363,3 +363,39 @@ button:disabled { opacity: 0.45; cursor: default; }
 .t-tools { margin-top: 8px; gap: 8px 16px; }
 .t-tools label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; color: var(--ink-3); }
 .t-tools select { max-width: 100%; }
+
+/* ---- on this page: a strip on narrow screens, a sidebar on wide ones ------------ */
+#sections { min-width: 0; }
+#sections :is(h2, h3)[tabindex='-1'] { outline: none; }
+.toc {
+  position: sticky; top: 0; z-index: 7; display: flex; flex-direction: row; gap: 4px;
+  margin: 0 -20px 12px; padding: 7px 20px; overflow-x: auto; scrollbar-width: none;
+  background: color-mix(in srgb, var(--surface-2) 94%, transparent); backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--line);
+}
+.toc::-webkit-scrollbar { display: none; }
+.toc-h { display: none; }
+.toc button {
+  flex: none; border: 0; background: none; border-radius: 8px; padding: 6px 10px; min-height: 36px;
+  font-size: 13.5px; color: var(--ink-2); text-align: left; white-space: nowrap;
+}
+.toc button:hover { background: var(--surface-3); }
+.toc button[aria-current] { background: var(--surface-3); color: var(--ink); font-weight: 650; }
+@media (max-width: 640px) { .toc { margin: 0 -10px 10px; padding: 6px 10px; } }
+@media (min-width: 641px) and (max-width: 1099px) { .with-toc .controls { top: 58px; } }
+@media (min-width: 1100px) {
+  .page:has(.with-toc) { max-width: 1376px; }
+  .with-toc { display: grid; grid-template-columns: 192px minmax(0, 1fr); gap: 24px; align-items: start; }
+  .toc {
+    top: 8px; flex-direction: column; gap: 1px; margin: 0; padding: 4px 0; border: 0;
+    background: none; backdrop-filter: none; overflow: hidden auto; max-height: calc(100vh - 16px);
+  }
+  .toc-h {
+    display: block; margin: 14px 10px 4px; font-size: 11px; font-weight: 650; letter-spacing: 0.06em;
+    text-transform: uppercase; color: var(--ink-3);
+  }
+  .toc-h:first-child { margin-top: 2px; }
+  .toc button { min-height: 32px; padding: 5px 10px; white-space: normal; }
+  .toc button.in { padding-left: 24px; }
+  .toc button[aria-current] { box-shadow: inset 3px 0 0 var(--lake-600); }
+}

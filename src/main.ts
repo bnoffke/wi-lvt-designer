@@ -17,6 +17,7 @@ import { mountMapCard, mountSearch, perf, type MapCard } from './ui/mapcard';
 import { bindDrag, drawMatrix, isDragging, matrixTable, resetHeatmap, suggestNext } from './ui/matrix';
 import { drawTenure, mountTenure } from './ui/tenure';
 import { drawMethod, drawShift, drawTiles } from './ui/sections';
+import { mountToc } from './ui/toc';
 import { hideTip } from './ui/tip';
 
 const PLACE = 'City of Madison';
@@ -260,6 +261,7 @@ async function boot() {
   drawMethod(ctx);
   mountTenure(ctx, manifest);
   update();
+  mountToc();
   performance.mark('page:painted');
   map = mountMapCard(ctx, manifest, saveHash, useProperty);
   if (prop.p && !S.sel) map.select(prop.p.site, prop.p.lngLat);
