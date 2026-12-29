@@ -3,6 +3,7 @@
 import './theme.css';
 import { orderLabels, styleFor } from './config/groups';
 import { loadAddresses, loadParcels, type ParcelData } from './data/lvt';
+import { loadCensus, nearMedian, type CensusTable } from './data/census';
 import { findProperty, propertyAt, type Property } from './data/property';
 import { fetchManifest } from './data/manifest';
 import { E_MAX, Model } from './model/model';
@@ -26,7 +27,7 @@ function setStatus(text: string, error = false) {
   s.replaceChildren(...(text ? [el('span', { class: 'spinner' }), text] : []));
 }
 
-function buildContext(data: ParcelData): Omit<Ctx, 'S' | 'lens' | 'prop' | 'update' | 'setPhase' | 'movePoint' | 'addPoint' | 'stopPlay' | 'dragging'> {
+function buildContext(data: ParcelData, tracts: CensusTable | null): Omit<Ctx, 'S' | 'lens' | 'prop' | 'update' | 'setPhase' | 'movePoint' | 'addPoint' | 'stopPlay' | 'dragging'> {
   const labels = orderLabels(data.labels);
   const styles = labels.map((l, i) => styleFor(l, i));
   const model = new Model({
@@ -35,24 +36,36 @@ function buildContext(data: ParcelData): Omit<Ctx, 'S' | 'lens' | 'prop' | 'upda
     group: data.group, land: data.land, impr: data.impr,
   });
   const tenure = data.tenure ? new TenureModel(model, data.land, data.impr, data.tenure) : null;
+  // Homes in tracts where that tenure's median income is near the city's.
+  const { names, of } = data.areas.tracts;
+  const owner = tenure && tracts ? nearMedian(tracts, names, 'owner') : null, renter = tenure && tracts ? nearMedian(tracts, names, 'renter') : null;
+  const inside = (near: boolean[]) => (i: number) => near[of[tenure!.idx[i]!]!] === true;
+  const own = owner && ((i: number) => tenure!.homes[i] === 1 && inside(owner.near)(i)), rent = renter && inside(renter.near);
+  const income: Lens[] = tenure && own && rent ? [
+    { key: 'ownmid', name: 'Median-income homeowners', agg: tenure.agg('own', own), homes: tenure.count('own', own) },
+    { key: 'rentmid', name: 'Median-income renters', agg: tenure.agg('rent', rent), homes: tenure.count('rent', rent) },
+  ] : [];
   const groups: Group[] = styles.map((style, i) => ({ key: style.key, label: labels[i]!, name: style.name, style, agg: model.group(style.key)! }));
   const lenses: Lens[] = [
     ...(model.homes.n ? [{ key: 'typ', name: 'Median-value home', agg: model.typical }] : []),
     ...(tenure ? [{ key: 'rent', name: 'Rental homes, 2+ units', agg: tenure.agg('rent') }] : []),
+    ...income,
     ...groups.map((g) => ({ key: g.key, name: g.key === 'other' ? g.name : `All ${g.name.replace(/^./, (c) => c.toLowerCase())}`, agg: g.agg })),
   ];
-  return { model, tenure, data, place: PLACE, groups, group: (k) => groups.find((g) => g.key === k), lenses };
+  return { model, tenure, data, place: PLACE, groups, group: (k) => groups.find((g) => g.key === k), lenses, medians: income.length ? { owner: owner!.city, renter: renter!.city } : null };
 }
 
 async function boot() {
   performance.mark('app:start');
   setStatus('Loading parcel data…');
   const manifest = await fetchManifest();
+  // The page works without the tract figures, only with fewer groups to trace.
+  const tracts = loadCensus(manifest, 'tracts').catch((err) => { console.warn(err); return null; });
   const data = await loadParcels(manifest);
   performance.mark('data:ready');
   setStatus('Building the model…');
   await new Promise((r) => setTimeout(r, 0)); // let the status paint
-  const base = buildContext(data);
+  const base = buildContext(data, await tracts);
   performance.mark('model:ready');
 
   let map: MapCard | null = null;
@@ -236,11 +249,11 @@ async function boot() {
       : `Your path has ${n} phase${n > 1 ? 's' : ''}. Double-click the grid to add phase ${n + 1}. The link in the address bar saves this path.`;
     drawMatrix(ctx); drawEditor(); matrixTable(ctx); drawTiles(ctx);
     map?.update();
-    drawLines(ctx); drawPays(ctx); drawAdded(ctx); drawShift(ctx); drawQuint(ctx); drawTenure(ctx);
-    if (!isDragging()) saveHash();
+    drawLines(ctx); drawPays(ctx); drawAdded(ctx); drawShift(ctx); drawQuint(ctx);
+    if (!isDragging()) { drawTenure(ctx); saveHash(); }
   }
 
-  bindDrag(ctx, () => { saveHash(); map?.update(); });
+  bindDrag(ctx, () => { drawTenure(ctx); saveHash(); map?.update(); });
   $('where').textContent = `${PLACE}, Wisconsin · ${data.year} assessments and tax roll`;
   setStatus('');
   $('app').hidden = false;

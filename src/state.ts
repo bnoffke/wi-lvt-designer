@@ -47,6 +47,8 @@ export interface Lens {
   key: string;
   name: string;
   agg: Agg;
+  /** Homes in the group, where the page shows an average per home. */
+  homes?: number;
 }
 
 export interface Ctx {
@@ -58,6 +60,8 @@ export interface Ctx {
   groups: Group[];
   group(key: string): Group | undefined;
   lenses: Lens[];
+  /** City median incomes behind the median-income lenses, when the census data has them. */
+  medians: { owner: number; renter: number } | null;
   S: State;
   /** The lens the grid shows; null while the property lens has no taxable property. */
   lens(): Lens | null;

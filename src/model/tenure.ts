@@ -87,9 +87,34 @@ export class TenureModel {
     return out;
   }
 
+  /** Homes of one tenure, over the parcels `keep` allows. An aggregate's n counts parcels, not homes. */
+  count(t: Tenure, keep: (i: number) => boolean = () => true): number {
+    let n = 0;
+    for (let i = 0; i < this.idx.length; i++) if (keep(i)) n += this.w[t][i]!;
+    return n;
+  }
+
   /** One figure per tenure over every home. */
   all(d: number, e: number): Cells {
     return this.cells(d, e, 1, new Uint8Array(this.idx.length))[0]!;
+  }
+
+  /**
+   * Homes, bills and cuts for households spread over areas: each area's average for the
+   * tenure, weighted by the `households` living there. Areas with no such homes are
+   * skipped, and `covered` is the share of households in the areas that are left.
+   */
+  spread(cells: Cells[], t: Tenure, households: ArrayLike<number>): { cell: Cell; covered: number } {
+    const c: Cell = { homes: 0, today: 0, plan: 0, less: 0 };
+    let all = 0;
+    for (let a = 0; a < cells.length; a++) {
+      const x = cells[a]![t], n = households[a]!;
+      if (!(n > 0)) continue;
+      all += n;
+      if (!x.homes) continue;
+      c.homes += n; c.today += (n * x.today) / x.homes; c.plan += (n * x.plan) / x.homes; c.less += (n * x.less) / x.homes;
+    }
+    return { cell: c, covered: all ? c.homes / all : 0 };
   }
 
   /** The homes of one tenure as an aggregate the grid can shade; `keep` narrows it to some parcels. */

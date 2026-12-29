@@ -116,6 +116,20 @@ describe('renters and homeowners', () => {
     for (const e of [0, 5_000, 7_000, 90_000]) expect(b.b(e)).toBe(a.b(e));
     expect(half.b(10_000)).toBe(35_000);
     expect(half.n).toBe(1.5);
+    expect(tenure.count('rent')).toBe(tenure.all(0, 0).rent.homes);
+  });
+
+  it('spreads area averages by the households living there', () => {
+    const area = Int32Array.from(tenure.idx, (k) => k % 3), cells = tenure.cells(0.75, 150_000, 4, area);
+    // Weighting each area by its own homes gives back the total; an area without homes is skipped.
+    const { cell, covered } = tenure.spread(cells, 'rent', [...cells.slice(0, 3).map((c) => c.rent.homes), 0]);
+    const all = tenure.all(0.75, 150_000).rent;
+    expect(cell.plan / all.plan).toBeCloseTo(1, 9);
+    expect(cell.less / all.less).toBeCloseTo(1, 9);
+    expect(covered).toBe(1);
+    const one = tenure.spread(cells, 'rent', [5, 0, 0, 5]);
+    expect(one.cell.plan / one.cell.today).toBeCloseTo(cells[0]!.rent.plan / cells[0]!.rent.today, 9);
+    expect(one.covered).toBe(0.5);
   });
 
   it('fifths hold similar numbers of homes, keep areas whole and skip missing values', () => {

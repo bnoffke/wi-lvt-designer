@@ -30,6 +30,23 @@ export const MEASURES: Measure[] = [
   { key: 'renters', name: 'Households that rent', col: 'acs_renter_households_share', fmt: 'share', low: 'Lowest share', high: 'Highest share' },
 ];
 
+/** Households the census splits by tenure, as `acs_<owner|renter>_households_<key>`. */
+export const HOUSEHOLDERS: Array<{ key: string; name: string; sub: string }> = [
+  { key: 'under_35', name: 'Under 35', sub: 'householder' },
+  { key: '35_64', name: '35 to 64', sub: 'householder' },
+  { key: '65_plus', name: '65 and over', sub: 'householder' },
+  { key: 'black', name: 'Black', sub: 'householder' },
+  { key: 'asian', name: 'Asian', sub: 'householder' },
+  { key: 'hispanic', name: 'Hispanic', sub: 'householder' },
+  { key: 'white_nh', name: 'White', sub: 'not Hispanic' },
+];
+export const BUILDING_SIZES: Array<{ key: string; name: string }> = [
+  { key: '1_unit', name: 'Houses and townhouses' }, { key: '2_units', name: '2 units' }, { key: '3_4_units', name: '3–4 units' },
+  { key: '5_9_units', name: '5–9 units' }, { key: '10_19_units', name: '10–19 units' },
+  { key: '20_49_units', name: '20–49 units' }, { key: '50_plus_units', name: '50+ units' },
+];
+export const householdsCol = (tenure: 'owner' | 'renter', key: string): string => `acs_${tenure}_households_${key}`;
+
 export interface CensusTable {
   /** Row of each area's GEOID. */
   row: Map<string, number>;
@@ -52,12 +69,28 @@ export function loadCensus(m: Manifest, geo: Geo): Promise<CensusTable> {
 async function read(m: Manifest, geo: Geo): Promise<CensusTable> {
   const { model, field } = AREA_SETS[geo], a = asset(m, model);
   if (!a) throw new Error(`The data manifest has no ${model} asset.`);
-  const names = [...MEASURES.flatMap((x) => [x.col, `${x.col}_moe`]), 'pct_population_in_city'];
+  const names = [...MEASURES.flatMap((x) => [x.col, `${x.col}_moe`]), 'pct_population_in_city',
+    ...(geo === 'tracts' ? ['acs_median_owner_income', 'acs_median_renter_income', 'acs_median_owner_income_city', 'acs_median_renter_income_city'] : []),
+    ...(geo === 'block_groups' ? [...HOUSEHOLDERS, ...BUILDING_SIZES].flatMap((x) => [householdsCol('owner', x.key), householdsCol('renter', x.key)]) : [])];
   const c = await readColumns(await remote(a), [field, ...names]);
   const row = new Map<string, number>();
   strs(c.col(field), c.n).forEach((g, i) => { if (g) row.set(g, i); });
   const cols = new Map(names.filter((k) => c.col(k)).map((k) => [k, f64(c.col(k), c.n)]));
   return { row, n: c.n, col: (k) => cols.get(k) };
+}
+
+/** How far a tract's median income can sit from the city's and still count as median-income. */
+export const MEDIAN_BAND = 0.15;
+
+/**
+ * Whether each area's median income for one tenure is near the city's median for
+ * that tenure; null when the data doesn't publish it.
+ */
+export function nearMedian(t: CensusTable, names: string[], tenure: 'owner' | 'renter', band = MEDIAN_BAND): { near: boolean[]; city: number } | null {
+  const v = t.col(`acs_median_${tenure}_income`), c = t.col(`acs_median_${tenure}_income_city`);
+  const city = c ? c.find((x) => x > 0) : undefined;
+  if (!v || !city) return null;
+  return { city, near: names.map((g) => { const r = t.row.get(g); return r !== undefined && Math.abs(v[r]! / city - 1) <= band; }) };
 }
 
 /** Standard error over 30% of the estimate (or an estimate of zero), as acs_unreliable_metrics in stmsn_dbt. */

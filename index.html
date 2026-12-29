@@ -141,9 +141,13 @@
       <div class="tiles" id="tenure-tiles"></div>
       <div class="legend-row" id="tenure-legend"></div>
       <h3>By housing type</h3>
-      <p class="sub">Change in average tax per home.</p>
+      <p class="sub">Change in average tax per home, by the number of homes on the property. A complex of several small buildings counts all its homes together.</p>
       <div id="tenure-type" class="plot"></div>
       <details><summary>Table</summary><div class="scroll" id="tenure-type-table"></div></details>
+      <details id="tenure-check-part" hidden><summary>Check against the census</summary>
+        <p class="sub">Census counts are households in 2020–2024, by the size of the building they live in, so condo owners fall under their building's size. This page counts every home on the property, including empty ones, so a complex of small buildings is in a larger group here than in the census.</p>
+        <div class="scroll" id="tenure-check"></div>
+      </details>
       <h3>By neighborhood</h3>
       <div class="map-tools t-tools">
         <label>Rank neighborhoods by <select id="t-measure"></select></label>
@@ -155,6 +159,13 @@
       <div id="tenure-hood" class="plot"></div>
       <p class="read" id="tenure-hood-read"></p>
       <details><summary>Table</summary><div class="scroll" id="tenure-hood-table"></div></details>
+      <div id="tenure-people-part" hidden>
+        <h3>By householder (estimate)</h3>
+        <p class="sub">What each group would see if its households had the average home of their tenure in their block group.</p>
+        <div id="tenure-people" class="plot"></div>
+        <p class="read" id="tenure-people-read"></p>
+        <details><summary>Table</summary><div class="scroll" id="tenure-people-table"></div></details>
+      </div>
     </div>
   </section>
 

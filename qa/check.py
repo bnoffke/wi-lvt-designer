@@ -137,6 +137,8 @@ def main() -> None:
             page.select_option("#t-type", "")
             page.click('#t-geo button[data-g="tracts"]')
             page.wait_for_function(hood, timeout=20000)
+            if page.evaluate("!!window.__lvt.ctx.medians") and not page.locator("#tenure-people svg path").count():
+                report["failures"].append("no householder bars")
             page.locator("#tenure").screenshot(path=str(OUT / "tenure.png"))
         else:
             print("no tenure columns in this data; section not checked")

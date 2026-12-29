@@ -92,7 +92,14 @@ school levy credit, splits cleanly into bills with it and without it.
   without it is "rented or unclaimed".
 - **Limits.** The credit finds about 82% of the owner households ACS counts. Homes in mixed-use
   buildings are left out. Landlords pay the bill on a rental, so a cut may not reach the tenant.
+- **Units are per property.** The census counts units per building, so apartment complexes land in larger
+  bands here than in ACS B25032. The section has a table comparing the two.
 - **Totals only.** Nothing on the page shows tenure for an address.
+- **Median-income homeowners and renters** are homes in tracts whose median income for that tenure is
+  within 15% of the city's. At 1:4 with $150,000, bands of 10% to 20% give owners +3.6% to +5.8% and
+  renters −10.0% to −13.6%.
+- **By householder** is an estimate: each block group's average for the tenure, weighted by the ACS
+  households of that age or race living there.
 - **Neighborhood fifths** rank block groups or tracts by an ACS figure and hold about equal numbers of
   homes. Groups under 30 homes are hidden.
 - **URL state.** `tm=<measure>&th=<housing type>&tg=tracts`.

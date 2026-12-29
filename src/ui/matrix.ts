@@ -112,7 +112,7 @@ function pointTip(ctx: Ctx, x: number, y: number, [d, e]: Pt, pre = '', hint = '
     const t0 = ctx.model.tax(lens.agg, 0, 0), t1 = ctx.model.tax(lens.agg, d, e);
     rows.push([`${pct(t1 / t0 - 1, 1)} (${dusd(t1 - t0) || '$0'})`, `${lens.name}, ${usd(t1)} a year`]);
   } else if (lens) rows.push([pct(ctx.model.change(lens.agg, d, e), 1), lens.name]);
-  for (const k of ['typ', 'rent', 'apt', 'com']) {
+  for (const k of ['typ', 'ownmid', 'rent', 'apt', 'com']) {
     const l = ctx.lenses.find((x) => x.key === k);
     if (l && k !== ctx.S.lens) rows.push([pct(ctx.model.change(l.agg, d, e), 1), l.name.replace(/^All /, '')]);
   }

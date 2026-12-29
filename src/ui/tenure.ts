@@ -1,6 +1,6 @@
 // "Renters and homeowners": who pays less, by tenure, housing type and
 // neighborhood, for the selected phase. Counts homes, not tax bills.
-import { loadCensus, MEASURES, unreliable, type CensusTable, type Geo } from '../data/census';
+import { BUILDING_SIZES, HOUSEHOLDERS, householdsCol, loadCensus, MEASURES, unreliable, type CensusTable, type Geo } from '../data/census';
 import type { Manifest } from '../data/manifest';
 import { change, HOUSING_TYPES, TENURES, type Cell, type Cells, type Tenure } from '../model/tenure';
 import { phaseName, type Ctx } from '../state';
@@ -83,6 +83,8 @@ const cellRow = (c: Cell): TCell[] => [
 ];
 const HEAD = ['Homes', 'Avg tax per home today', 'In this phase', 'Change', 'Pay less'];
 
+const blankCells = (): Cells => { const c = () => ({ homes: 0, today: 0, plan: 0, less: 0 }); return { rent: c(), own: c(), unsure: c() }; };
+
 function rowsTable(host: string, first: string, rows: Row[]): void {
   table(host, [first, '', ...HEAD], rows.flatMap((r) => TENURES.filter((t) => r.cells[t].homes >= MIN_HOMES)
     .map((t) => [r.label + (r.sub ? ` (${r.sub})` : ''), [key(`var(${TENURE_STYLE[t].color})`), TENURE_STYLE[t].short], ...cellRow(r.cells[t])] as TCell[])));
@@ -90,10 +92,53 @@ function rowsTable(host: string, first: string, rows: Row[]): void {
 
 const sum = (cs: Cell[]): Cell => cs.reduce((a, c) => ({ homes: a.homes + c.homes, today: a.today + c.today, plan: a.plan + c.plan, less: a.less + c.less }), { homes: 0, today: 0, plan: 0, less: 0 });
 
+/** Households and homes by building size: how the page's split compares with the census. */
+function drawCheck(ctx: Ctx, bg: CensusTable): void {
+  const inCity = bg.col('pct_population_in_city')!;
+  const city = (col: string) => { const v = bg.col(col); return v ? v.reduce((a, x, i) => a + (x || 0) * (inCity[i] || 0), 0) : NaN; };
+  const cells = ctx.tenure!.cells(0, 0, HOUSING_TYPES.length, ctx.tenure!.type);
+  const n = (x: number) => count(Math.round(x));
+  const rows = BUILDING_SIZES.map((b, i): TCell[] => {
+    const c = i ? cells[i + 1]! : cells[0]!; // HOUSING_TYPES has condos in second place
+    return [b.name, n(city(householdsCol('renter', b.key))), i ? n(c.rent.homes) : `${n(c.unsure.homes)} without credit`,
+      n(city(householdsCol('owner', b.key))), n(c.own.homes)];
+  });
+  rows.push(['Condos, any size', '–', `${n(cells[1]!.unsure.homes)} without credit`, '–', n(cells[1]!.own.homes)]);
+  table('tenure-check', ['Building size', 'Census: renter households', 'Rental homes here', 'Census: owner households', 'Owner homes here'], rows);
+}
+
+/** Change for owners and renters by householder, from who lives in each block group. */
+function drawPeople(ctx: Ctx, bg: CensusTable): void {
+  const { S, data } = ctx, tenure = ctx.tenure!, [d, e] = S.path[S.phase]!;
+  const { names, of } = data.areas.block_groups, inCity = bg.col('pct_population_in_city')!;
+  const cells = tenure.cells(d, e, names.length, Int32Array.from(tenure.idx, (k) => of[k]!));
+  let least = 1;
+  const rows: Row[] = HOUSEHOLDERS.map((h) => {
+    const by = (t: 'rent' | 'own'): Cell => {
+      const v = bg.col(householdsCol(t === 'rent' ? 'renter' : 'owner', h.key))!;
+      const { cell, covered } = tenure.spread(cells, t, names.map((g) => { const r = bg.row.get(g); return r === undefined ? 0 : v[r]! * (inCity[r] || 0); }));
+      least = Math.min(least, covered);
+      return cell;
+    };
+    return { label: h.name, sub: h.sub, cells: { ...blankCells(), rent: by('rent'), own: by('own') } };
+  });
+  if (S.phase === 0) $('tenure-people').replaceChildren(el('p', { class: 'empty' }, 'Select a phase to compare it with today.'));
+  else bars($('tenure-people'), rows, 'Bars of estimated change in tax per home by householder age and race');
+  rowsTable('tenure-people-table', 'Householder', rows);
+  $('tenure-people-read').textContent = `Estimates from who lives in each block group, not from anyone's bill. At least ${Math.floor(least * 100)}% of each group's households live in block groups with matching homes.`;
+}
+
 /** Census tables as they arrive, by geography. */
 const tables = new Map<Geo, CensusTable>();
 let manifest: Manifest | null = null;
-let failed = false;
+const asked = new Map<Geo, 'loading' | 'failed'>();
+
+/** Fetch a census table once, then redraw. */
+function need(ctx: Ctx, geo: Geo): void {
+  if (!manifest || tables.has(geo) || asked.has(geo)) return;
+  asked.set(geo, 'loading');
+  void loadCensus(manifest, geo).then((t) => tables.set(geo, t), (err) => { asked.set(geo, 'failed'); console.error(err); }).then(() => drawTenure(ctx));
+}
 
 /** Wire the section's controls; call once. */
 export function mountTenure(ctx: Ctx, m: Manifest): void {
@@ -132,19 +177,22 @@ export function drawTenure(ctx: Ctx): void {
   else bars($('tenure-type'), typeRows, 'Bars of change in tax per home by housing type and tenure');
   rowsTable('tenure-type-table', 'Housing type', typeRows);
 
+  // ---- by householder, and the check against the census ----
+  need(ctx, 'block_groups');
+  const bg = tables.get('block_groups'), split = !!bg?.col(householdsCol('renter', HOUSEHOLDERS[0]!.key));
+  $('tenure-people-part').hidden = $('tenure-check-part').hidden = !split;
+  if (bg && split) { drawPeople(ctx, bg); drawCheck(ctx, bg); }
+
   // ---- by neighborhood ----
   ($('t-measure') as HTMLSelectElement).value = S.measure;
   ($('t-type') as HTMLSelectElement).value = S.htype;
   document.querySelectorAll<HTMLButtonElement>('#t-geo button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.g === S.geo)));
   const host = $('tenure-hood'), census = tables.get(S.geo);
   if (!census) {
-    host.replaceChildren(el('p', { class: 'empty' }, failed ? 'The census figures could not load.' : 'Loading census figures…'));
+    host.replaceChildren(el('p', { class: 'empty' }, asked.get(S.geo) === 'failed' ? 'The census figures could not load.' : 'Loading census figures…'));
     $('tenure-hood-read').textContent = '';
     $('tenure-hood-table').replaceChildren();
-    if (!failed && manifest) {
-      const geo = S.geo;
-      void loadCensus(manifest, geo).then((t) => tables.set(geo, t), (err) => { failed = true; console.error(err); }).then(() => drawTenure(ctx));
-    }
+    need(ctx, S.geo);
     return;
   }
   const ms = MEASURES.find((x) => x.key === S.measure)!, est = census.col(ms.col), moe = census.col(`${ms.col}_moe`);
@@ -171,6 +219,6 @@ export function drawTenure(ctx: Ctx): void {
   }
   $('tenure-hood-read').textContent = `Each fifth holds about the same number of homes, ranked by the figure for their ${S.geo === 'tracts' ? 'census tract' : 'block group'}. `
     + `${share(shaky / homes)} of ${S.htype ? 'these ' : ''}homes are in areas where that figure has a wide margin of error`
-    + (none ? `, and ${share(none / homes)} are left out because it isn't published` : '') + '.'
+    + (none / homes >= 0.0005 ? `, and ${share(none / homes)} are left out because it isn't published` : '') + '.'
     + (S.geo === 'block_groups' && shaky / homes > 0.25 ? ' Tracts are larger and steadier.' : '');
 }
