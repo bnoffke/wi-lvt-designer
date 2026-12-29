@@ -76,19 +76,22 @@ export const clampPt = (d: number, e: number): [number, number] =>
   [Math.min(Math.max(d, 0), 1), Math.min(Math.max(Math.round(e), 0), E_MAX)];
 
 const TODAY: [number, number] = [0, 0];
+/** The path a link without one opens on: 1:2 with a $50,000 exemption, then 1:4 with $150,000. */
+export const DEFAULT_PATH: Path = [TODAY, [0.5, 50_000], [0.75, 150_000]];
 
 /**
  * State from a hash like `#lens=prop&pid=0709…&pts=20000.50000_50000.25000&ph=2&u=usd&o=parcels&sel=...`.
- * Each point in `pts` is `round(d × 1e5).exemption`; today is implied.
+ * Each point in `pts` is `round(d × 1e5).exemption`; today is implied. An empty
+ * `pts=` is today only (a cleared path), and no `pts` at all is DEFAULT_PATH.
  */
 export function readHash(hash: string, lensKeys: string[]): State {
   const q = new URLSearchParams(hash.replace(/^#/, ''));
   const want = q.get('lens') ?? '';
   const lens = want === PROP || lensKeys.includes(want) ? want : lensKeys[0] ?? 'typ';
-  const path: Path = [TODAY];
-  const raw = q.get('pts') ?? '';
+  const given = q.has('pts'), raw = q.get('pts') ?? '';
+  const path: Path = given ? [TODAY] : DEFAULT_PATH.map(([d, e]) => [d, e]);
   const pts = raw ? raw.split('_').map((s) => s.split('.').map(Number)) : [];
-  if (pts.every((p) => p.length === 2 && p.every(Number.isFinite))) {
+  if (given && pts.every((p) => p.length === 2 && p.every(Number.isFinite))) {
     for (const [d, e] of pts.slice(0, MAX_PHASES)) path.push(clampPt(d! / 1e5, e!));
     // Links from the year-based page left out their fixed land-only end.
     if (q.has('h') && pts.length) path.push([1, 0]);
@@ -107,7 +110,7 @@ export function writeHash(S: State): string {
   if (S.path.length > 1) {
     q.push('pts=' + S.path.slice(1).map(([d, e]) => `${Math.round(d * 1e5)}.${Math.round(e)}`).join('_'));
     q.push(`ph=${S.phase}`);
-  }
+  } else q.push('pts='); // cleared, so a reload doesn't bring the default path back
   if (S.unit !== 'pct') q.push(`u=${S.unit}`);
   if (S.overlay !== 'area_plans') q.push(`o=${S.overlay}`);
   if (S.sel) q.push(`sel=${encodeURIComponent(S.sel)}`);

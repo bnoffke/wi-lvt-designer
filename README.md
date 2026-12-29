@@ -8,6 +8,9 @@ the browser, so any path or combination works. Nothing is precomputed.
 
 ## Building a path
 
+A link with no path opens on a typical one: phase 1 at 1:2 with a $50,000 exemption, then phase 2 at
+1:4 with $150,000 (`DEFAULT_PATH` in `src/state.ts`). **Start over** clears it back to today.
+
 Phase 0 is today. Double-click (or double-tap) the ratio × exemption grid to add the next phase at
 that point, and keep double-clicking to add more (up to 30). Drag a numbered dot to move it, select
 it and type an exact ratio (`∞` for land only) or exemption, or press Delete to remove it. **+ Add
@@ -18,7 +21,7 @@ The path lives in the URL hash, so the address bar is always a shareable link:
     #lens=typ&pts=20000.60000_50000.40000_100000.0&ph=2&u=usd&sel=...
 
 `pts` lists the phases after today as `round(d × 100000).exemption`, where d = 1 − 1/ratio (0 is
-today's 1:1, 100000 is land only). `ph` is the selected phase. Links from the earlier year-based page
+today's 1:1, 100000 is land only). An empty `pts=` is today only. `ph` is the selected phase. Links from the earlier year-based page
 (`h=…&pts=…`) still open, with their land-only end added back.
 
 **Grid shows → A specific property** shades the grid for one parcel found by address
@@ -39,6 +42,10 @@ The grid shades the change for the chosen lens. Its solid black line is where th
 as today, and dashed colored lines mark the same for the median-value home (residential parcels
 between the 45th and 55th percentile of total value), single-family, condos, apartments and
 commercial.
+
+Zoomed out, the map shows area plans, alder districts, census tracts or block groups (`o=area_plans`,
+`alder_districts`, `tracts`, `block_groups`), or every parcel (`o=parcels`). Tooltips on census areas add
+median household income and renter share with their 90% margins.
 
 The map shows % change, $ change, or **tax per sq ft of lot** (`u=lot`), the modeled bill in the
 selected phase divided by the site's lot area, on one scale for every phase. Weighting the tax

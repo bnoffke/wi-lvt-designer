@@ -28,6 +28,9 @@ MANIFEST = "https://storage.googleapis.com/stmsn-meta/tiles/manifest.json"
 MODELS = {
     "silver.fact_parcels": "parcel_year",
     "gold.fact_area_plans": "year_number",
+    "gold.fact_alder_districts": "year_number",
+    "gold.fact_tracts": "year_number",
+    "gold.fact_block_groups": "year_number",
 }
 
 

@@ -1,5 +1,6 @@
-// The tax-change map: area plans (or alder districts) when zoomed out, sites
-// (parcel shapes from the stmsn PMTiles) when zoomed in, or sites at every zoom. Values arrive as feature-state keyed by
+// The tax-change map: one area set (area plans, alder districts, census tracts or
+// block groups) when zoomed out, sites (parcel shapes from the stmsn PMTiles) when
+// zoomed in, or sites at every zoom. Values arrive as feature-state keyed by
 // site_parcel_id / area name, and colors are paint expressions over that state,
 // so a recalculation never rebuilds features. Loaded lazily (its own chunk).
 import {
@@ -20,8 +21,22 @@ const FADE_END = 12.7;
 const DATA_BEFORE: string = (basemap as { metadata: { data_before: string } }).metadata.data_before;
 
 
+/** ACS figures shown in a census area's tooltip; NaN where not published. */
+export interface AreaCensus {
+  income: number;
+  incomeMoe: number;
+  renterShare: number;
+  renterShareMoe: number;
+  /** Share of its people inside the city; census figures cover the whole area. */
+  inCity: number;
+}
+
 export interface AreaShape {
+  /** Key: the area's name, or its GEOID for census areas. */
   name: string;
+  /** Display name. */
+  label: string;
+  census?: AreaCensus;
   geometry: GeoJSON.Geometry;
 }
 
@@ -98,6 +113,10 @@ export async function createMapView(container: HTMLElement, sitesUrl: string, ar
   const state = (k: string) => ['boolean', ['feature-state', k], false] as unknown as ExpressionSpecification;
 
   map.addLayer({ id: 'areas-fill', type: 'fill', source: 'areas', paint: { 'fill-color': MAP_COLORS.none, 'fill-opacity': ramp(0.85, 0) } }, DATA_BEFORE);
+  // Some census areas take in the lakes: the basemap's water, drawn again over the
+  // area colors, keeps open water from reading as taxed land.
+  const water = (basemap as unknown as StyleSpecification).layers.find((l) => l.id === 'water');
+  if (water) map.addLayer({ ...water, id: 'areas-water' }, DATA_BEFORE);
   map.addLayer({ id: 'sites-fill', type: 'fill', source: 'sites', 'source-layer': 'sites', minzoom: FADE_START, paint: { 'fill-color': MAP_COLORS.none, 'fill-opacity': ramp(0, 0.92), 'fill-antialias': false } }, DATA_BEFORE);
   map.addLayer({
     id: 'sites-line', type: 'line', source: 'sites', 'source-layer': 'sites', minzoom: 13.5,

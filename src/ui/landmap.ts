@@ -1,13 +1,14 @@
 // The land allocation map: each site's land share (land ÷ total value of its
 // taxed parcels), its LVAI (land share ÷ citywide share), or whether its land is
 // worth more than its buildings (vacant lots apart), optionally for one property
-// class only. Areas show the share of their built sites where it is. Zoomed out it shows area plans or alder districts, which
-// give way to sites when zoomed in, or sites at every zoom.
+// class only. Areas show the share of their built sites where it is. Zoomed out it
+// shows one area set (config/overlays.ts), which gives way to sites when zoomed in,
+// or sites at every zoom.
 import { loadAddresses, siteGroups, type AddressIndex, type ParcelData } from '../data/lvt';
 import type { Manifest } from '../data/manifest';
-import { AREA_SETS, type AreaSet, type Overlay } from '../config/overlays';
+import { AREA_SET_KEYS, AREA_SETS, type AreaSet, type Overlay } from '../config/overlays';
 import { landShareStops, lvaiStops, magmaStops, MAP_COLORS, REDEV_COLORS, REDEV_STOPS } from '../map/colors';
-import type { Hover, MapView } from '../map/map';
+import type { AreaShape, Hover, MapView } from '../map/map';
 import type { Model } from '../model/model';
 import { $, el, table } from './dom';
 import { count, pct, share, usd } from './format';
@@ -51,14 +52,11 @@ export function mountLandMap(o: {
   const { data, model, classes, city, manifest, S } = o;
   const nS = data.siteIds.length;
   const siteIndex = new Map(data.siteIds.map((s, i) => [s, i]));
-  const areaData = {
-    area_plans: { names: data.areaNames, of: data.area },
-    alder_districts: { names: data.alderNames, of: data.alder },
-  } satisfies Record<AreaSet, { names: string[]; of: Int32Array }>;
-  const areaIndex = {
-    area_plans: new Map(data.areaNames.map((s, i) => [s, i])),
-    alder_districts: new Map(data.alderNames.map((s, i) => [s, i])),
-  };
+  const areaData = data.areas;
+  const bySet = <T>(f: (k: AreaSet) => T) => Object.fromEntries(AREA_SET_KEYS.map((k) => [k, f(k)])) as Record<AreaSet, T>;
+  const areaIndex = bySet((k) => new Map(areaData[k].names.map((s, i) => [s, i])));
+  /** The shown areas by name, for their labels. */
+  let shapes = new Map<string, AreaShape>();
   /** The area set drawn zoomed out (and outlined in parcels mode: the last one picked). */
   let areaSet: AreaSet = S.overlay === 'parcels' ? 'area_plans' : S.overlay;
   const loadShapes = (k: AreaSet) => loadAreaSet(manifest, k);
@@ -75,11 +73,11 @@ export function mountLandMap(o: {
   const blank = (n: number): Sums => ({ L: new Float64Array(n), V: new Float64Array(n), N: new Int32Array(n) });
   const cache = new Map<string, { site: Sums; area: Record<AreaSet, Sums>; count: Record<AreaSet, Counts>; maxRate: number; city: CityCounts }>();
   // Each site's area, per set: the area of its first taxed parcel.
-  const siteArea = { area_plans: new Int32Array(nS).fill(-2), alder_districts: new Int32Array(nS).fill(-2) };
-  for (let k = 0; k < data.site.length; k++) {
-    const s = data.site[k]!;
-    if (siteArea.area_plans[s] === -2) { siteArea.area_plans[s] = data.area[k]!; siteArea.alder_districts[s] = data.alder[k]!; }
-  }
+  const siteArea = bySet((set) => {
+    const of = areaData[set].of, out = new Int32Array(nS).fill(-2);
+    for (let k = 0; k < data.site.length; k++) if (out[data.site[k]!] === -2) out[data.site[k]!] = of[k]!;
+    return out;
+  });
   /** 0: buildings worth at least the land; 1: vacant (no building value); 2: land worth more than buildings. */
   const redevKind = (x: Sums, i: number) => {
     const B = x.V[i]! - x.L[i]!;
@@ -89,23 +87,23 @@ export function mountLandMap(o: {
     let hit = cache.get(c.key);
     if (hit) return hit;
     const site = blank(nS);
-    const area = { area_plans: blank(data.areaNames.length), alder_districts: blank(data.alderNames.length) };
+    const area = bySet((k) => blank(areaData[k].names.length));
     const add = (x: Sums, i: number, l: number, v: number) => { x.L[i] = x.L[i]! + l; x.V[i] = x.V[i]! + v; x.N[i] = x.N[i]! + 1; };
     for (let k = 0; k < data.land.length; k++) {
       if (c.mask && !c.mask[k]) continue;
-      const l = data.land[k]!, v = l + data.impr[k]!, a = data.area[k]!, d = data.alder[k]!;
+      const l = data.land[k]!, v = l + data.impr[k]!;
       add(site, data.site[k]!, l, v);
-      if (a >= 0) add(area.area_plans, a, l, v);
-      if (d >= 0) add(area.alder_districts, d, l, v);
+      for (const set of AREA_SET_KEYS) { const a = areaData[set].of[k]!; if (a >= 0) add(area[set], a, l, v); }
     }
     // Share of each area's built sites whose land outvalues their buildings
     // (vacant lots are counted apart). The color scale tops out at the 90th
-    // percentile across both area sets, rounded up to 5%, so one area doesn't
-    // wash out the rest.
+    // percentile across area plans and alder districts, rounded up to 5%, so one
+    // area doesn't wash out the rest. Census areas are smaller and noisier, so they
+    // use that scale rather than set it.
     const count = {} as Record<AreaSet, Counts>;
     const rates: number[] = [];
     const cityCounts: CityCounts = { built: 0, yes: 0, vacant: 0 };
-    for (const k of ['area_plans', 'alder_districts'] as const) {
+    for (const k of AREA_SET_KEYS) {
       const n = areaData[k].names.length, cnt = { built: new Int32Array(n), yes: new Int32Array(n), vacant: new Int32Array(n) };
       for (let i = 0; i < nS; i++) {
         if (!site.N[i]) continue;
@@ -118,7 +116,7 @@ export function mountLandMap(o: {
         if (kind === 1) cnt.vacant[a]!++;
         else { cnt.built[a]!++; if (kind === 2) cnt.yes[a]!++; }
       }
-      for (let a = 0; a < n; a++) if (cnt.built[a]) rates.push(cnt.yes[a]! / cnt.built[a]!);
+      if (!AREA_SETS[k].census) for (let a = 0; a < n; a++) if (cnt.built[a]) rates.push(cnt.yes[a]! / cnt.built[a]!);
       count[k] = cnt;
     }
     rates.sort((a, b) => a - b);
@@ -128,7 +126,7 @@ export function mountLandMap(o: {
     return hit;
   }
 
-  const shareBuf = new Float64Array(Math.max(nS, data.areaNames.length, data.alderNames.length));
+  const shareBuf = new Float64Array(Math.max(nS, ...AREA_SET_KEYS.map((k) => areaData[k].names.length)));
   const logBuf = new Float64Array(shareBuf.length), redevBuf = new Float64Array(shareBuf.length);
   /** `cnt` for areas: redev is the share of their built sites; for sites it is redevKind. */
   function push(source: 'sites' | 'areas', ids: string[], x: Sums, cnt?: Counts) {
@@ -154,12 +152,14 @@ export function mountLandMap(o: {
 
   /** Show the area set picked (loading its shapes once), then recolor. */
   let areaReq = 0;
+  const setShapes = (shp: AreaShape[]) => { shapes = new Map(shp.map((a) => [a.name, a])); };
   async function showAreas() {
     if (!view || shownSet === areaSet) return;
     const want = areaSet, req = ++areaReq;
     const shp = await loadShapes(want);
     if (req !== areaReq || !view) return;
     view.setAreas(shp);
+    setShapes(shp);
     shownSet = want;
     recolor();
   }
@@ -256,17 +256,18 @@ export function mountLandMap(o: {
     const c = cls();
     if (h.kind === 'area') {
       if (!shownSet) return hideTip();
+      const label = shapes.get(h.name)?.label ?? h.name;
       if (S.metric === 'redev') {
         const cnt = sums(c).count[shownSet], i = areaIndex[shownSet].get(h.name);
         const n = i === undefined ? 0 : cnt.built[i]!, v = i === undefined ? 0 : cnt.vacant[i]!;
         const what = c.mask ? c.short.toLowerCase() : 'properties';
         const rows: TipRow[] = n ? [[share(cnt.yes[i!]! / n), `of built ${what}: land > buildings`], [count(cnt.yes[i!]!), `of ${count(n)} built`]] : [];
         if (v) rows.push([count(v), v === 1 ? 'vacant lot' : 'vacant lots']);
-        return showTip(px, py, h.name, rows.length ? rows : [['', `No ${c.mask ? c.short.toLowerCase() : 'taxable parcels'}`]]);
+        return showTip(px, py, label, rows.length ? rows : [['', `No ${c.mask ? c.short.toLowerCase() : 'taxable parcels'}`]]);
       }
       const x = sums(c).area[shownSet], i = areaIndex[shownSet].get(h.name);
       const rows = i === undefined ? null : figures(x, i);
-      return showTip(px, py, h.name, rows ? [...rows, [count(x.N[i!]!), c.mask ? c.short.toLowerCase() : 'parcels']] : [['', `No ${c.mask ? c.short.toLowerCase() : 'taxable parcels'}`]]);
+      return showTip(px, py, label, rows ? [...rows, [count(x.N[i!]!), c.mask ? c.short.toLowerCase() : 'parcels']] : [['', `No ${c.mask ? c.short.toLowerCase() : 'taxable parcels'}`]]);
     }
     const title = siteAddr?.get(h.id) ?? 'Property';
     const i = siteIndex.get(h.id);
@@ -343,6 +344,7 @@ export function mountLandMap(o: {
       const [{ createMapView }, areas] = await Promise.all([import('../map/map'), loadShapes(areaSet)]);
       view = await createMapView($('map'), manifest.layers.sites.url, areas, { hover: onHover, click: (id) => choose(id) });
       shownSet = areaSet;
+      setShapes(areas);
       update();
       if (S.sel) {
         void ensureAddresses().then(() => {
