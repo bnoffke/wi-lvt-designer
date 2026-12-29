@@ -8,6 +8,9 @@ the browser, so any path or combination works. Nothing is precomputed.
 
 ## Building a path
 
+A link with no path opens on a typical one: phase 1 at 1:2 with a $50,000 exemption, then phase 2 at
+1:4 with $150,000 (`DEFAULT_PATH` in `src/state.ts`). **Start over** clears it back to today.
+
 Phase 0 is today. Double-click (or double-tap) the ratio × exemption grid to add the next phase at
 that point, and keep double-clicking to add more (up to 30). Drag a numbered dot to move it, select
 it and type an exact ratio (`∞` for land only) or exemption, or press Delete to remove it. **+ Add
@@ -18,7 +21,7 @@ The path lives in the URL hash, so the address bar is always a shareable link:
     #lens=typ&pts=20000.60000_50000.40000_100000.0&ph=2&u=usd&sel=...
 
 `pts` lists the phases after today as `round(d × 100000).exemption`, where d = 1 − 1/ratio (0 is
-today's 1:1, 100000 is land only). `ph` is the selected phase. Links from the earlier year-based page
+today's 1:1, 100000 is land only). An empty `pts=` is today only. `ph` is the selected phase. Links from the earlier year-based page
 (`h=…&pts=…`) still open, with their land-only end added back.
 
 **Grid shows → A specific property** shades the grid for one parcel found by address
@@ -39,6 +42,10 @@ The grid shades the change for the chosen lens. Its solid black line is where th
 as today, and dashed colored lines mark the same for the median-value home (residential parcels
 between the 45th and 55th percentile of total value), single-family, condos, apartments and
 commercial.
+
+Zoomed out, the map shows area plans, alder districts, census tracts or block groups (`o=area_plans`,
+`alder_districts`, `tracts`, `block_groups`), or every parcel (`o=parcels`). Tooltips on census areas add
+median household income and renter share with their 90% margins.
 
 The map shows % change, $ change, or **tax per sq ft of lot** (`u=lot`), the modeled bill in the
 selected phase divided by the site's lot area, on one scale for every phase. Weighting the tax
@@ -71,6 +78,31 @@ The columns the model needs live on `fact_parcels` itself:
 - `in_tax_roll`: the parcel matched the year's tax roll. The levy is `sum(net_taxes)` over these
   parcels, because unmatched parcels can repeat a stale parent bill.
 - `lot_size`: for the tax per sq ft of lot map. A site's lot is the largest value among its parcels.
+- `housing_type`, `total_dwelling_units`, `has_lottery_credit`: for renters and homeowners. The page
+  works without them and says that section can't be shown.
+
+### Renters and homeowners
+
+The assessor data doesn't say who owns the home they live in. stmsn_dbt works it out from Wisconsin's
+lottery credit, which only an owner's primary residence can claim: gross tax minus net tax, less the
+school levy credit, splits cleanly into bills with it and without it.
+
+- **Homes, not bills.** Each home carries its parcel's bill ÷ the parcel's homes. A parcel with the
+  credit is one owner home; other homes in buildings of two or more are rentals; a house or condo
+  without it is "rented or unclaimed".
+- **Limits.** The credit finds about 82% of the owner households ACS counts. Homes in mixed-use
+  buildings are left out. Landlords pay the bill on a rental, so a cut may not reach the tenant.
+- **Units are per property.** The census counts units per building, so apartment complexes land in larger
+  bands here than in ACS B25032. The section has a table comparing the two.
+- **Totals only.** Nothing on the page shows tenure for an address.
+- **Median-income homeowners and renters** are homes in tracts whose median income for that tenure is
+  within 15% of the city's. At 1:4 with $150,000, bands of 10% to 20% give owners +3.6% to +5.8% and
+  renters −10.0% to −13.6%.
+- **By householder** is an estimate: each block group's average for the tenure, weighted by the ACS
+  households of that age or race living there.
+- **Area demographics** ranks block groups or tracts by an ACS figure, and splits the city's homes into
+  fifths. Groups under 30 homes are hidden.
+- **URL state.** `tm=<measure>&th=<housing type>&tg=tracts`.
 
 ## Develop
 
@@ -79,6 +111,7 @@ Node 26 (`.node-version`).
 ```sh
 npm install
 uv run python -I scripts/dev-assets.py   # local web assets in public/dev-assets/ (read-only, public catalog)
+                                          # add a directory of local dbt exports to use those instead
 npm run dev                               # http://127.0.0.1:5174/?manifest=/dev-assets/manifest.json
 npm test                                  # TS model vs the Python reference, and the real asset if present
 npm run build && npm run preview          # production build on :4174
@@ -87,10 +120,11 @@ npm run build && npm run preview          # production build on :4174
 ### Layout
 
 ```
-src/model/    Agg (exact B(E) from sorted improvements), Model (rates, changes), rollup to sites/areas
-src/data/     manifest, web-asset reader (hyparquet), parcel loader, IndexedDB cache, EPSG:8193 projection
+src/model/    Agg (exact B(E) from sorted improvements), Model (rates, changes), rollup to sites/areas,
+              TenureModel (homes by renter/owner)
+src/data/     manifest, web-asset reader (hyparquet), parcel loader, IndexedDB cache, EPSG:8193 projection, ACS figures by area
 src/map/      MapLibre map (lazy chunk), colors, basemap
-src/ui/       matrix (phase grid), charts, tiles/tables/method, map card (legend, search, selected property)
+src/ui/       matrix (phase grid), toc (jump links), charts, tiles/tables/method, map card (legend, search, selected property)
 src/state.ts  page state (phases) and URL hash
 src/wi_lvt_designer/  Python reference model (model.py) and loader (data.py)
 scripts/      dev-assets.py, model_fixtures.py (writes tests/fixtures/model.json), land_share_scatter.py

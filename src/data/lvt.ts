@@ -1,7 +1,9 @@
 // Model inputs from the fact_parcels web asset: taxable parcels, their group,
 // site and area plan, and the levy. About 0.9 MB of column chunks on a cold
 // visit, then IndexedDB.
+import { HOUSING_TYPES, type TenureInput } from '../model/tenure';
 import { orderLabels } from '../config/groups';
+import { AREA_SET_KEYS, type AreaSet } from '../config/overlays';
 import { readColumns, remote, f64, strs } from './assets';
 import { cacheGet, cacheSet } from './cache';
 import { asset, type Manifest, type WebAsset } from './manifest';
@@ -9,7 +11,8 @@ import { toLngLat } from './proj';
 
 export const PARCEL_COLUMNS = [
   'parcel_year', 'site_parcel_id', 'use_group', 'current_land_value', 'current_improvement_value',
-  'net_taxes', 'in_tax_roll', 'area_plan_name', 'alder_district_name', 'lot_size',
+  'net_taxes', 'in_tax_roll', 'area_plan_name', 'alder_district_name', 'block_group_geoid', 'lot_size',
+  'housing_type', 'has_lottery_credit', 'total_dwelling_units',
 ];
 
 export interface ParcelData {
@@ -30,17 +33,15 @@ export interface ParcelData {
    * or not, as in stmsn_dbt fact_sites (condo units carry 0 and the site parcel the lot).
    */
   siteLot: Float64Array;
-  areaNames: string[];
-  /** -1 when the parcel has no area plan. */
-  area: Int32Array;
-  alderNames: string[];
-  /** -1 when the parcel has no alder district. */
-  alder: Int32Array;
+  /** Per area set: area names (GEOIDs for census areas) and each parcel's index into them, -1 for none. */
+  areas: Record<AreaSet, { names: string[]; of: Int32Array }>;
+  /** Homes and the owner credit per taxed parcel; null until the asset publishes them. */
+  tenure: TenureInput | null;
   /** Each taxed parcel's row in the asset, which joins it to the address index. */
   row: Int32Array;
 }
 
-const CACHE_VERSION = 'v4';
+const CACHE_VERSION = 'v6';
 
 export async function loadParcels(m: Manifest): Promise<ParcelData> {
   const a = asset(m, 'fact_parcels');
@@ -66,10 +67,17 @@ export function parcelsFromColumns(n: number, col: (name: string) => ArrayLike<u
   const roll = col('in_tax_roll');
   const groups = strs(col('use_group'), n);
   const sites = strs(col('site_parcel_id'), n);
-  const areas = strs(col('area_plan_name'), n);
-  const alders = strs(col('alder_district_name'), n);
+  const blockGroups = strs(col('block_group_geoid'), n);
+  const areaOf: Record<AreaSet, (string | null)[]> = {
+    area_plans: strs(col('area_plan_name'), n),
+    alder_districts: strs(col('alder_district_name'), n),
+    // A tract's GEOID is the first 11 digits of its block groups'.
+    tracts: blockGroups.map((g) => g && g.slice(0, 11)),
+    block_groups: blockGroups,
+  };
   const years = f64(col('parcel_year'), n);
   const lot = f64(col('lot_size'), n);
+  const credit = col('has_lottery_credit'), types = col('housing_type'), units = f64(col('total_dwelling_units'), n);
 
   let levy = 0;
   const keep: number[] = [];
@@ -81,7 +89,7 @@ export function parcelsFromColumns(n: number, col: (name: string) => ArrayLike<u
   }
   const labels = orderLabels(keep.map((i) => groups[i]!));
   const labelIdx = new Map(labels.map((l, k) => [l, k]));
-  const siteIdx = new Map<string, number>(), areaIdx = new Map<string, number>(), alderIdx = new Map<string, number>();
+  const siteIdx = new Map<string, number>();
   const out: ParcelData = {
     year: Math.max(...years.filter(Number.isFinite)),
     levy, total: n, labels,
@@ -89,8 +97,12 @@ export function parcelsFromColumns(n: number, col: (name: string) => ArrayLike<u
     land: new Float64Array(keep.length),
     impr: new Float64Array(keep.length),
     siteIds: [], site: new Int32Array(keep.length), siteLot: new Float64Array(0),
-    areaNames: [], area: new Int32Array(keep.length),
-    alderNames: [], alder: new Int32Array(keep.length),
+    areas: Object.fromEntries(AREA_SET_KEYS.map((k) => [k, indexNames(keep, areaOf[k])])) as ParcelData['areas'],
+    tenure: credit && types ? {
+      credit: Int8Array.from(keep, (i) => (credit[i] === true ? 1 : credit[i] === false ? 0 : -1)),
+      type: Int8Array.from(keep, (i) => HOUSING_TYPES.indexOf(types[i] as (typeof HOUSING_TYPES)[number])),
+      units: Float64Array.from(keep, (i) => units[i]!),
+    } : null,
     row: Int32Array.from(keep),
   };
   keep.forEach((i, k) => {
@@ -101,20 +113,6 @@ export function parcelsFromColumns(n: number, col: (name: string) => ArrayLike<u
     let si = siteIdx.get(s);
     if (si === undefined) { si = out.siteIds.length; siteIdx.set(s, si); out.siteIds.push(s); }
     out.site[k] = si;
-    const a = areas[i];
-    if (a == null) out.area[k] = -1;
-    else {
-      let ai = areaIdx.get(a);
-      if (ai === undefined) { ai = out.areaNames.length; areaIdx.set(a, ai); out.areaNames.push(a); }
-      out.area[k] = ai;
-    }
-    const d = alders[i];
-    if (d == null) out.alder[k] = -1;
-    else {
-      let di = alderIdx.get(d);
-      if (di === undefined) { di = out.alderNames.length; alderIdx.set(d, di); out.alderNames.push(d); }
-      out.alder[k] = di;
-    }
   });
   out.siteLot = new Float64Array(out.siteIds.length);
   for (let i = 0; i < n; i++) {
@@ -122,6 +120,19 @@ export function parcelsFromColumns(n: number, col: (name: string) => ArrayLike<u
     if (si !== undefined && Number.isFinite(v) && v > out.siteLot[si]!) out.siteLot[si] = v;
   }
   return out;
+}
+
+/** Distinct names in order of first appearance, and each kept row's index into them (-1 for none). */
+function indexNames(keep: number[], values: (string | null)[]): { names: string[]; of: Int32Array } {
+  const idx = new Map<string, number>(), names: string[] = [];
+  const of = Int32Array.from(keep, (i) => {
+    const v = values[i];
+    if (v == null) return -1;
+    let k = idx.get(v);
+    if (k === undefined) { k = names.length; idx.set(v, k); names.push(v); }
+    return k;
+  });
+  return { names, of };
 }
 
 /**

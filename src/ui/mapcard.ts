@@ -5,18 +5,18 @@
 // A recolor is: roll parcel bills up to sites and areas (~1 ms), push them as
 // feature-state (~15 ms for ~65k sites), then MapLibre applies the states and
 // repaints (~150-300 ms). While a phase dot is dragged the map waits for release.
-import { AREA_SETS, type AreaSet, type Overlay } from '../config/overlays';
-import { readColumns, remote, strs } from '../data/assets';
+import { AREA_SET_KEYS, AREA_SETS, type AreaSet, type Overlay } from '../config/overlays';
+import { f64, readColumns, remote, strs } from '../data/assets';
 import { loadAddresses, searchAddresses, siteGroups, type AddressIndex } from '../data/lvt';
 import { asset, type Manifest } from '../data/manifest';
 import { divergingStops, niceCeil, quantileBreaks, sequentialStops } from '../map/colors';
-import type { AreaShape, Hover, MapView } from '../map/map';
+import type { AreaCensus, AreaShape, Hover, MapView } from '../map/map';
 import { rollup, type Rollup } from '../model/rollup';
 import { soleParcel } from '../data/property';
 import { MAXABS, PROP, type Ctx, type Unit } from '../state';
 import { $, el, table } from './dom';
 import { dusd, exText, pct, ratioText, usd } from './format';
-import { hideTip, showTip } from './tip';
+import { hideTip, showTip, type TipRow } from './tip';
 
 export interface MapCard {
   /** Call after every state change; recolors only when the phase's point moved. */
@@ -52,10 +52,13 @@ export function mountMapCard(ctx: Ctx, manifest: Manifest, onState: () => void, 
   const siteIndex = new Map(data.siteIds.map((s, i) => [s, i]));
   const bufs = (n: number): Rollup => ({ n, today: new Float64Array(n), plan: new Float64Array(n) });
   /** Per area set: names, each taxed parcel's index (-1 none), roll-up buffers, lot areas. */
-  const sets: Record<AreaSet, { names: string[]; of: Int32Array; index: Map<string, number>; r: Rollup; lot: Float64Array }> = {
-    area_plans: { names: data.areaNames, of: data.area, index: new Map(data.areaNames.map((s, i) => [s, i])), r: bufs(data.areaNames.length), lot: new Float64Array(data.areaNames.length) },
-    alder_districts: { names: data.alderNames, of: data.alder, index: new Map(data.alderNames.map((s, i) => [s, i])), r: bufs(data.alderNames.length), lot: new Float64Array(data.alderNames.length) },
-  };
+  const sets = Object.fromEntries(AREA_SET_KEYS.map((k) => {
+    const { names, of } = data.areas[k], n = names.length;
+    return [k, { names, of, index: new Map(names.map((s, i) => [s, i])), r: bufs(n), lot: new Float64Array(n) }];
+  })) as Record<AreaSet, { names: string[]; of: Int32Array; index: Map<string, number>; r: Rollup; lot: Float64Array }>;
+  /** The shown areas by name, for their labels and census figures. */
+  let shapes = new Map<string, AreaShape>();
+  const setShapes = (shp: AreaShape[]) => { shapes = new Map(shp.map((a) => [a.name, a])); };
   /** The area set picked (kept while parcels are shown), and the one the map holds. */
   let areaSet: AreaSet = S.overlay === 'parcels' ? 'area_plans' : S.overlay;
   let shownSet: AreaSet | null = null;
@@ -113,6 +116,7 @@ export function mountMapCard(ctx: Ctx, manifest: Manifest, onState: () => void, 
     void loadAreaSet(manifest, want).then((shp) => {
       if (req !== areaReq || !view) return;
       view.setAreas(shp);
+      setShapes(shp);
       shownSet = want;
       applied = '';
       recolor();
@@ -171,10 +175,10 @@ export function mountMapCard(ctx: Ctx, manifest: Manifest, onState: () => void, 
     const t0 = performance.now();
     rollup(model, data.land, data.impr, data.site, siteBufs.n, d, e, siteBufs);
     push('sites', data.siteIds, siteBufs, data.siteLot);
-    for (const [key, x] of Object.entries(sets)) {
-      // Both sets are rolled up (hover reads the shown one), only the shown one is pushed.
+    if (shownSet) { // the only set hover reads; picking another recolors
+      const x = sets[shownSet];
       rollup(model, data.land, data.impr, x.of, x.r.n, d, e, x.r);
-      if (key === shownSet) push('areas', x.names, x.r, x.lot);
+      push('areas', x.names, x.r, x.lot);
     }
     perf.recolorMs = performance.now() - t0;
     perf.recolors++;
@@ -186,7 +190,7 @@ export function mountMapCard(ctx: Ctx, manifest: Manifest, onState: () => void, 
     picked();
   }
 
-  const cBuf = new Float64Array(Math.max(siteBufs.n, sets.area_plans.r.n, sets.alder_districts.r.n));
+  const cBuf = new Float64Array(Math.max(siteBufs.n, ...AREA_SET_KEYS.map((k) => sets[k].r.n)));
   const uBuf = new Float64Array(cBuf.length);
   const sBuf = new Float64Array(cBuf.length);
   function push(source: 'sites' | 'areas', ids: string[], r: Rollup, lot: Float64Array) {
@@ -227,9 +231,10 @@ export function mountMapCard(ctx: Ctx, manifest: Manifest, onState: () => void, 
     if (h.kind === 'area') {
       const set = shownSet ? sets[shownSet] : null, i = set?.index.get(h.name);
       if (!set || i === undefined) return hideTip();
-      const t = set.r.today[i]!, p = set.r.plan[i]!, a = set.lot[i]!;
-      if (S.unit === 'lot' && a > 0) return showTip(x, y, h.name, [[perSqft(p / a), `per sq ft of lot, ${yr.toLowerCase()}`], [perSqft(t / a), 'today']]);
-      return showTip(x, y, h.name, [[pct(p / t - 1, 1), `all parcels, ${yr.toLowerCase()}`], [dusd(p - t), 'a year in total']]);
+      const t = set.r.today[i]!, p = set.r.plan[i]!, a = set.lot[i]!, shp = shapes.get(h.name);
+      const label = shp?.label ?? h.name, acs = shp?.census ? censusRows(shp.census) : [];
+      if (S.unit === 'lot' && a > 0) return showTip(x, y, label, [[perSqft(p / a), `per sq ft of lot, ${yr.toLowerCase()}`], [perSqft(t / a), 'today'], ...acs]);
+      return showTip(x, y, label, [[pct(p / t - 1, 1), `all parcels, ${yr.toLowerCase()}`], [dusd(p - t), 'a year in total'], ...acs]);
     }
     const i = siteIndex.get(h.id);
     const title = siteAddr?.get(h.id) ?? 'Property';
@@ -336,6 +341,7 @@ export function mountMapCard(ctx: Ctx, manifest: Manifest, onState: () => void, 
         click: (id) => select(id),
       });
       shownSet = first;
+      setShapes(areas);
       perf.map = view.raw;
       applyOverlay();
       paint();
@@ -377,23 +383,46 @@ const shapeCache = new Map<AreaSet, Promise<AreaShape[]>>();
 /** An area set's shapes, fetched once per page. */
 export function loadAreaSet(m: Manifest, k: AreaSet): Promise<AreaShape[]> {
   let p = shapeCache.get(k);
-  if (!p) shapeCache.set(k, (p = loadAreas(m, AREA_SETS[k].model, AREA_SETS[k].field)));
+  if (!p) shapeCache.set(k, (p = loadAreas(m, k)));
   return p;
 }
 
-/** Area shapes from a web asset: area plans by default, or alder districts. */
-export async function loadAreas(
-  m: Manifest, model = 'fact_area_plans', nameField = 'area_plan_name',
-): Promise<AreaShape[]> {
-  const a = asset(m, model);
+const CENSUS_COLUMNS = [
+  'acs_median_household_income', 'acs_median_household_income_moe',
+  'acs_renter_households_share', 'acs_renter_households_share_moe', 'pct_population_in_city',
+];
+
+/** Tooltip rows for a census area: income and renter share with their 90% margins. */
+export function censusRows(c: AreaCensus): TipRow[] {
+  const rows: TipRow[] = [];
+  // The margin formula for shares breaks down (to ±0) at 0% and 100%.
+  const edge = c.renterShare <= 0 || c.renterShare >= 1;
+  const moe = (v: number, f: (x: number) => string) => (Number.isFinite(v) ? ` ± ${f(v)}` : '');
+  if (Number.isFinite(c.income)) rows.push([usd(c.income) + moe(c.incomeMoe, usd), 'median household income']);
+  if (Number.isFinite(c.renterShare)) rows.push([`${Math.round(c.renterShare * 100)}%` + (edge ? '' : moe(c.renterShareMoe * 100, (x) => `${Math.round(x)}`)), 'of households rent']);
+  if (rows.length && c.inCity < 0.95) rows.push(['', 'census figures reach past the city line']);
+  return rows;
+}
+
+/** An area set's shapes, labels and (census areas) ACS figures from its web asset. */
+async function loadAreas(m: Manifest, set: AreaSet): Promise<AreaShape[]> {
+  const { model, field, census } = AREA_SETS[set], a = asset(m, model);
   if (!a) return [];
-  const c = await readColumns(await remote(a), [nameField, 'geom_4326_geojson']);
-  const names = strs(c.col(nameField), c.n), geo = c.col('geom_4326_geojson');
+  const c = await readColumns(await remote(a), [field, 'geom_4326_geojson', ...(census ? [census.nameField, ...CENSUS_COLUMNS] : [])]);
+  const names = strs(c.col(field), c.n), geo = c.col('geom_4326_geojson');
+  const titles = census ? strs(c.col(census.nameField), c.n) : [];
+  const [income, incomeMoe, renterShare, renterShareMoe, inCity] = CENSUS_COLUMNS.map((k) => f64(c.col(k), c.n));
   const out: AreaShape[] = [];
   for (let i = 0; i < c.n; i++) {
     const raw = geo?.[i];
     const g = (typeof raw === 'string' ? JSON.parse(raw) : raw) as GeoJSON.Geometry | null;
-    if (names[i] && g && typeof g === 'object' && 'type' in g) out.push({ name: names[i]!, geometry: g });
+    if (names[i] && g && typeof g === 'object' && 'type' in g) {
+      out.push({
+        name: names[i]!, geometry: g,
+        label: census ? census.label(names[i]!, titles[i] ?? '') : names[i]!,
+        ...(census ? { census: { income: income![i]!, incomeMoe: incomeMoe![i]!, renterShare: renterShare![i]!, renterShareMoe: renterShareMoe![i]!, inCity: inCity![i]! } } : {}),
+      });
+    }
   }
   return out;
 }

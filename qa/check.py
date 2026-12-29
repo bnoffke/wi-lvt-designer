@@ -31,6 +31,18 @@ IDLE_JS = """(t) => new Promise((res) => {
     m.once('idle', done); m.triggerRepaint(); setTimeout(done, t);
 })"""
 
+# What is wrong after a jump, or ''. The end of the page can stop a section short of the top.
+JUMP_JS = """(k) => {
+    const b = document.querySelectorAll('#toc button')[k], h = document.getElementById(b.dataset.to), y = h.getBoundingClientRect().top;
+    const end = scrollY + innerHeight >= document.documentElement.scrollHeight - 2;
+    const stuck = [...document.querySelectorAll('#toc, .controls')].filter(e => getComputedStyle(e).position === 'sticky' && e.offsetWidth > 300);
+    const low = Math.max(0, ...stuck.map(e => e.getBoundingClientRect()).filter(r => r.top < 80).map(r => r.bottom));
+    if (!b.hasAttribute('aria-current')) return 'not marked';
+    if (y < low - 1) return `heading at ${Math.round(y)}, under the bar ending at ${Math.round(low)}`;
+    if (!end && y > low + 60) return `heading at ${Math.round(y)}, far below ${Math.round(low)}`;
+    return '';
+}"""
+
 
 def main() -> None:
     ap = argparse.ArgumentParser()
@@ -48,6 +60,9 @@ def main() -> None:
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         page.on("console", lambda m: m.type in ("error", "warning") and print(f"  [console.{m.type}] {m.text[:300]}"))
         page.on("pageerror", lambda e: print(f"  [pageerror] {e}"))
+        # Drawing errors are bugs in the page; a failed download can be the network.
+        page.on("pageerror", lambda e: report["failures"].append(f"page error: {str(e)[:200]}"))
+        page.on("console", lambda m: m.type == "error" and "attribute" in m.text and report["failures"].append(m.text[:200]))
         page.goto(args.url)
         page.wait_for_function("window.__lvt && Number.isFinite(window.__lvt.perf.mapReadyMs)", timeout=120_000)
         marks = page.evaluate("""() => Object.fromEntries(performance.getEntriesByType('mark').map(m => [m.name, Math.round(m.startTime)]))""")
@@ -120,8 +135,52 @@ def main() -> None:
         report["picked"] = page.locator("#picked .head").inner_text()
         print("picked", report["picked"])
 
+        # Every overlay, then the renters and homeowners controls.
+        for o in page.evaluate("[...document.querySelectorAll('#overlay button')].map(b => b.dataset.o ?? b.dataset.overlay)"):
+            page.locator(f'#overlay button[data-o="{o}"], #overlay button[data-overlay="{o}"]').click()
+            page.evaluate(IDLE_JS, 20000)
+            if page.evaluate("window.__lvt.ctx.S.overlay") != o:
+                report["failures"].append(f"overlay {o} did not switch")
+        if page.evaluate("!!window.__lvt.ctx.tenure"):
+            hood = "document.querySelectorAll('#tenure-hood svg path').length"
+            page.wait_for_function(hood, timeout=20000)
+            for sel in ("#t-measure", "#t-type"):
+                for v in page.evaluate("(s) => [...document.querySelector(s).options].map(o => o.value)", sel):
+                    page.select_option(sel, v)
+                    if not page.evaluate(hood):
+                        report["failures"].append(f"no area bars for {sel} = {v}")
+            page.select_option("#t-type", "")
+            page.click('#t-geo button[data-g="tracts"]')
+            page.wait_for_function(hood, timeout=20000)
+            if page.evaluate("!!window.__lvt.ctx.medians") and not page.locator("#tenure-people svg path").count():
+                report["failures"].append("no householder bars")
+            page.locator("#tenure").screenshot(path=str(OUT / "tenure.png"))
+        else:
+            print("no tenure columns in this data; section not checked")
+
+        # Jump links: each lands its section below the sticky bars, stays marked and keeps the plan's URL.
+        def jumps(label):
+            page.evaluate("scrollTo(0, 0)")
+            for k in range(page.locator("#toc button").count()):
+                b = page.locator("#toc button").nth(k)
+                if not b.is_visible():
+                    continue
+                url, name = page.url, b.inner_text()
+                b.click()
+                page.wait_for_timeout(200)
+                bad = page.evaluate(JUMP_JS, k)
+                if bad or page.url != url:
+                    report["failures"].append(f"{label} jump to {name}: {bad or 'URL changed'}")
+
+        page.emulate_media(reduced_motion="reduce")
+        jumps("desktop")
+        page.set_viewport_size({"width": 900, "height": 1000})
+        page.wait_for_timeout(500)
+        jumps("tablet")
         page.set_viewport_size({"width": 390, "height": 844})
         page.wait_for_timeout(800)
+        jumps("phone")
+        page.evaluate("scrollTo(0, 0)")
         page.screenshot(path=str(OUT / "mobile-full.png"), full_page=True)
         ctx.close()
 

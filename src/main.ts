@@ -3,9 +3,11 @@
 import './theme.css';
 import { orderLabels, styleFor } from './config/groups';
 import { loadAddresses, loadParcels, type ParcelData } from './data/lvt';
+import { loadCensus, nearMedian, type CensusTable } from './data/census';
 import { findProperty, propertyAt, type Property } from './data/property';
 import { fetchManifest } from './data/manifest';
 import { E_MAX, Model } from './model/model';
+import { TenureModel } from './model/tenure';
 import { clampPt, MAX_PHASES, phaseName, PROP, readHash, writeHash, type Ctx, type Group, type Lens, type State } from './state';
 import { drawAdded } from './ui/added';
 import { drawLines, drawPays, drawQuint } from './ui/charts';
@@ -13,7 +15,9 @@ import { $, $input, el } from './ui/dom';
 import { usd } from './ui/format';
 import { mountMapCard, mountSearch, perf, type MapCard } from './ui/mapcard';
 import { bindDrag, drawMatrix, isDragging, matrixTable, resetHeatmap, suggestNext } from './ui/matrix';
+import { drawTenure, mountTenure } from './ui/tenure';
 import { drawMethod, drawShift, drawTiles } from './ui/sections';
+import { mountToc } from './ui/toc';
 import { hideTip } from './ui/tip';
 
 const PLACE = 'City of Madison';
@@ -24,7 +28,7 @@ function setStatus(text: string, error = false) {
   s.replaceChildren(...(text ? [el('span', { class: 'spinner' }), text] : []));
 }
 
-function buildContext(data: ParcelData): Omit<Ctx, 'S' | 'lens' | 'prop' | 'update' | 'setPhase' | 'movePoint' | 'addPoint' | 'stopPlay' | 'dragging'> {
+function buildContext(data: ParcelData, tracts: CensusTable | null): Omit<Ctx, 'S' | 'lens' | 'prop' | 'update' | 'setPhase' | 'movePoint' | 'addPoint' | 'stopPlay' | 'dragging'> {
   const labels = orderLabels(data.labels);
   const styles = labels.map((l, i) => styleFor(l, i));
   const model = new Model({
@@ -32,23 +36,37 @@ function buildContext(data: ParcelData): Omit<Ctx, 'S' | 'lens' | 'prop' | 'upda
     groups: styles.map((s, i) => ({ key: s.key, label: labels[i]!, home: s.home })),
     group: data.group, land: data.land, impr: data.impr,
   });
+  const tenure = data.tenure ? new TenureModel(model, data.land, data.impr, data.tenure) : null;
+  // Homes in tracts where that tenure's median income is near the city's.
+  const { names, of } = data.areas.tracts;
+  const owner = tenure && tracts ? nearMedian(tracts, names, 'owner') : null, renter = tenure && tracts ? nearMedian(tracts, names, 'renter') : null;
+  const inside = (near: boolean[]) => (i: number) => near[of[tenure!.idx[i]!]!] === true;
+  const own = owner && ((i: number) => tenure!.homes[i] === 1 && inside(owner.near)(i)), rent = renter && inside(renter.near);
+  const income: Lens[] = tenure && own && rent ? [
+    { key: 'ownmid', name: 'Median-income homeowners', agg: tenure.agg('own', own), homes: tenure.count('own', own) },
+    { key: 'rentmid', name: 'Median-income renters', agg: tenure.agg('rent', rent), homes: tenure.count('rent', rent) },
+  ] : [];
   const groups: Group[] = styles.map((style, i) => ({ key: style.key, label: labels[i]!, name: style.name, style, agg: model.group(style.key)! }));
   const lenses: Lens[] = [
     ...(model.homes.n ? [{ key: 'typ', name: 'Median-value home', agg: model.typical }] : []),
+    ...(tenure ? [{ key: 'rent', name: 'Rental homes, 2+ units', agg: tenure.agg('rent') }] : []),
+    ...income,
     ...groups.map((g) => ({ key: g.key, name: g.key === 'other' ? g.name : `All ${g.name.replace(/^./, (c) => c.toLowerCase())}`, agg: g.agg })),
   ];
-  return { model, data, place: PLACE, groups, group: (k) => groups.find((g) => g.key === k), lenses };
+  return { model, tenure, data, place: PLACE, groups, group: (k) => groups.find((g) => g.key === k), lenses, medians: income.length ? { owner: owner!.city, renter: renter!.city } : null };
 }
 
 async function boot() {
   performance.mark('app:start');
   setStatus('Loading parcel data…');
   const manifest = await fetchManifest();
+  // The page works without the tract figures, only with fewer groups to trace.
+  const tracts = loadCensus(manifest, 'tracts').catch((err) => { console.warn(err); return null; });
   const data = await loadParcels(manifest);
   performance.mark('data:ready');
   setStatus('Building the model…');
   await new Promise((r) => setTimeout(r, 0)); // let the status paint
-  const base = buildContext(data);
+  const base = buildContext(data, await tracts);
   performance.mark('model:ready');
 
   let map: MapCard | null = null;
@@ -233,15 +251,17 @@ async function boot() {
     drawMatrix(ctx); drawEditor(); matrixTable(ctx); drawTiles(ctx);
     map?.update();
     drawLines(ctx); drawPays(ctx); drawAdded(ctx); drawShift(ctx); drawQuint(ctx);
-    if (!isDragging()) saveHash();
+    if (!isDragging()) { drawTenure(ctx); saveHash(); }
   }
 
-  bindDrag(ctx, () => { saveHash(); map?.update(); });
+  bindDrag(ctx, () => { drawTenure(ctx); saveHash(); map?.update(); });
   $('where').textContent = `${PLACE}, Wisconsin · ${data.year} assessments and tax roll`;
   setStatus('');
   $('app').hidden = false;
   drawMethod(ctx);
+  mountTenure(ctx, manifest);
   update();
+  mountToc();
   performance.mark('page:painted');
   map = mountMapCard(ctx, manifest, saveHash, useProperty);
   if (prop.p && !S.sel) map.select(prop.p.site, prop.p.lngLat);
@@ -253,8 +273,13 @@ async function boot() {
     if (S.lens !== PROP) clearProperty(false); // the URL already says what is selected
     update();
   });
-  let lastW = innerWidth;
-  addEventListener('resize', () => { if (innerWidth !== lastW) { lastW = innerWidth; update(); } });
+  // Charts are drawn to the width of the content; one drawn while it isn't laid out is redrawn once it is.
+  const sections = $('sections');
+  let lastW = sections.clientWidth;
+  new ResizeObserver(() => requestAnimationFrame(() => {
+    const w = sections.clientWidth;
+    if (w && w !== lastW) { lastW = w; update(); }
+  })).observe(sections);
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { resetHeatmap(); update(); });
 
   // For QA scripts (qa/*.py).

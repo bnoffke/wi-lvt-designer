@@ -14,6 +14,10 @@ function series(ctx: Ctx): Series[] {
   const sp = shownProperty(ctx);
   if (sp) out.push({ name: 'This property', agg: sp.agg, color: '--ink', width: 3 });
   if (ctx.model.homes.n) out.push({ name: 'Median-value home', agg: ctx.model.typical, color: sp ? '--ink-3' : '--ink' });
+  const rent = ctx.lenses.find((l) => l.key === 'rent');
+  if (rent) out.push({ name: 'Rental homes', agg: rent.agg, color: '--t-rent' });
+  const own = ctx.lenses.find((l) => l.key === 'ownmid');
+  if (own) out.push({ name: own.name, agg: own.agg, color: '--t-own' });
   for (const g of ctx.groups) if (g.style.line) out.push({ name: g.name, agg: g.agg, color: g.style.color });
   return out;
 }
@@ -82,7 +86,7 @@ export function drawLines(ctx: Ctx): void {
     s.append(sv('path', { d: vals[i]!.map((v, k) => `${k ? 'L' : 'M'}${X(k)},${Y(v)}`).join(''), fill: 'none', stroke: c, 'stroke-width': x.width ?? 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
     s.append(sv('circle', { cx: X(S.phase), cy: Y(vals[i]![S.phase]!), r: 5, fill: c, stroke: css('--surface'), 'stroke-width': 2 }));
   });
-  if (!small) ends.forEach((o) => s.append(sv('text', { x: X(n) + 10, y: o.y + 4 }, `${o.name.replace('Median-value', 'Median')} ${pct(vals[o.i]![n]!)}`)));
+  if (!small) ends.forEach((o) => s.append(sv('text', { x: X(n) + 10, y: o.y + 4 }, `${o.name.replace('Median-value', 'Median').replace('Median-income homeowners', 'Median owners')} ${pct(vals[o.i]![n]!)}`)));
   xPhases(ctx, s, X, m.t + h + 20, n, W);
   phaseHits(ctx, s, 'lines', n, X, n ? w / n : w, m, h, (i) => SERIES.map((x, k) => [pct(vals[k]![i]!, 1), x.name, css(x.color)] as TipRow));
   host.replaceChildren(s);
@@ -90,7 +94,7 @@ export function drawLines(ctx: Ctx): void {
   const at = small && n ? [el('span', { class: 'at' }, `${phaseName(S.phase)}:`)] : [];
   $('lines-legend').replaceChildren(...at, ...SERIES.map((x, i) => el('span', {}, key(`var(${x.color})`, true),
     (x.name === 'This property' && sp && !small ? `This property (${sp.p.addr})` : x.name) + (at.length ? ` ${pct(vals[i]![S.phase]!) || '0%'}` : ''))));
-  const cols: Array<[string, Agg]> = [...(sp ? [['This property', sp.agg] as [string, Agg]] : []), ...(model.homes.n ? [['Median-value home', model.typical] as [string, Agg]] : []), ...ctx.groups.map((g) => [g.name, g.agg] as [string, Agg])];
+  const cols: Array<[string, Agg]> = [...(sp ? [['This property', sp.agg] as [string, Agg]] : []), ...(model.homes.n ? [['Median-value home', model.typical] as [string, Agg]] : []), ...ctx.lenses.filter((l) => ['rent', 'ownmid', 'rentmid'].includes(l.key)).map((l) => [l.key === 'rent' ? 'Rental homes' : l.name, l.agg] as [string, Agg]), ...ctx.groups.map((g) => [g.name, g.agg] as [string, Agg])];
   table('lines-table', ['Phase', 'Ratio', 'Exemption', ...cols.map((c) => c[0])],
     S.path.map(([d, e], i) => [i ? String(i) : 'Today', ratioText(d), exText(e), ...cols.map((c) => pct(model.change(c[1], d, e), 1))]),
     { cls: (i) => (i === S.phase ? 'sel' : '') });

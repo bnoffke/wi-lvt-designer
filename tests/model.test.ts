@@ -3,13 +3,15 @@
 import { describe, expect, it } from 'vitest';
 import { Agg } from '../src/model/agg';
 import { E_MAX, Model, quantile, type GroupDef, type PresetKey } from '../src/model/model';
+import { HOUSING_TYPES, TENURES, TenureModel, type Tenure } from '../src/model/tenure';
 import { rollup } from '../src/model/rollup';
 import fixture from './fixtures/model.json';
 
 interface Fixture {
   levy: number;
   groups: Record<string, string>;
-  parcels: { group: string[]; land: number[]; impr: number[]; site: string[] };
+  parcels: { group: string[]; land: number[]; impr: number[]; site: string[]; type: Array<string | null>; units: number[]; credit: boolean[] };
+  tenure: Array<{ d: number; e: number; cells: Array<{ type: string; tenure: Tenure; homes: number; today: number; plan: number; less: number }> }>;
   typicalRange: [number, number];
   quintileRanges: Array<[number, number]>;
   counts: Record<string, number>;
@@ -76,6 +78,73 @@ describe('model vs model.py', () => {
       expect(r.today[k]! / row.today).toBeCloseTo(1, 9);
       expect(r.plan[k]! / row.plan).toBeCloseTo(1, 9);
     }
+  });
+});
+
+const tenure = new TenureModel(model, land, impr, {
+  credit: Int8Array.from(fx.parcels.credit, (c) => (c ? 1 : 0)),
+  type: Int8Array.from(fx.parcels.type, (t) => HOUSING_TYPES.indexOf(t as (typeof HOUSING_TYPES)[number])),
+  units: Float64Array.from(fx.parcels.units),
+});
+
+describe('renters and homeowners', () => {
+  it('matches model.py by housing type and tenure', () => {
+    for (const p of fx.tenure) {
+      const cells = tenure.cells(p.d, p.e, HOUSING_TYPES.length, tenure.type);
+      expect(p.cells.length).toBeGreaterThan(8);
+      for (const r of p.cells) {
+        const c = cells[HOUSING_TYPES.indexOf(r.type as (typeof HOUSING_TYPES)[number])]![r.tenure], at = `${r.type} ${r.tenure} @ ${p.d}`;
+        expect(c.homes, at).toBe(r.homes);
+        expect(c.less, at).toBe(r.less);
+        if (!r.homes) continue;
+        expect(c.today / r.today, at).toBeCloseTo(1, 9);
+        expect(c.plan / r.plan, at).toBeCloseTo(1, 9);
+      }
+    }
+  });
+
+  it('a weighted aggregate gives the same change as adding up the homes', () => {
+    for (const { d, e } of fx.tenure) {
+      const all = tenure.all(d, e);
+      for (const t of TENURES) expect(model.change(tenure.agg(t), d, e)).toBeCloseTo(all[t].plan / all[t].today - 1, 9);
+    }
+  });
+
+  it('weights of one leave an aggregate unchanged', () => {
+    const v = Float64Array.from([80_000, 5_000, 12_345]);
+    const a = new Agg(7, v), b = new Agg(7, v, Float64Array.from([1, 1, 1])), half = new Agg(0, v, Float64Array.from([0.5, 1, 0]));
+    for (const e of [0, 5_000, 7_000, 90_000]) expect(b.b(e)).toBe(a.b(e));
+    expect(half.b(10_000)).toBe(35_000);
+    expect(half.n).toBe(1.5);
+    expect(tenure.count('rent')).toBe(tenure.all(0, 0).rent.homes);
+  });
+
+  it('spreads area averages by the households living there', () => {
+    const area = Int32Array.from(tenure.idx, (k) => k % 3), cells = tenure.cells(0.75, 150_000, 4, area);
+    // Weighting each area by its own homes gives back the total; an area without homes is skipped.
+    const { cell, covered } = tenure.spread(cells, 'rent', [...cells.slice(0, 3).map((c) => c.rent.homes), 0]);
+    const all = tenure.all(0.75, 150_000).rent;
+    expect(cell.plan / all.plan).toBeCloseTo(1, 9);
+    expect(cell.less / all.less).toBeCloseTo(1, 9);
+    expect(covered).toBe(1);
+    const one = tenure.spread(cells, 'rent', [5, 0, 0, 5]);
+    expect(one.cell.plan / one.cell.today).toBeCloseTo(cells[0]!.rent.plan / cells[0]!.rent.today, 9);
+    expect(one.covered).toBe(0.5);
+  });
+
+  it('fifths hold similar numbers of homes, keep areas whole and skip missing values', () => {
+    const area = Float64Array.from(tenure.idx, (k) => (k % 50 === 0 ? NaN : k % 50));
+    const { key, range } = tenure.fifths(area);
+    const homes = [0, 0, 0, 0, 0], of = new Map<number, number>();
+    key.forEach((q, i) => {
+      if (!Number.isFinite(area[i]!)) return expect(q).toBe(-1);
+      homes[q]! += tenure.homes[i]!;
+      expect(of.get(area[i]!) ?? q).toBe(q);
+      of.set(area[i]!, q);
+    });
+    const mean = homes.reduce((a, b) => a + b) / 5;
+    for (const h of homes) expect(Math.abs(h / mean - 1)).toBeLessThan(0.15);
+    for (let q = 1; q < 5; q++) expect(range[q]![0]).toBeGreaterThan(range[q - 1]![1]);
   });
 });
 

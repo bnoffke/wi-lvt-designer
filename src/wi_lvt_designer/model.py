@@ -34,6 +34,35 @@ def parcel_taxes(df: pd.DataFrame, levy: float, w: float, exemption: float) -> n
     return base * levy / base.sum()
 
 
+def tenure_homes(df: pd.DataFrame) -> pd.DataFrame:
+    """Homes per parcel by tenure. Needs `type` (housing_type), `units` and `credit`.
+
+    A parcel with the lottery credit holds one owner home. Other homes in buildings of
+    two or more are rentals. A house or condo without the credit is rented or unclaimed.
+    """
+    one = df.type.isin(["Single-family", "Condo"])
+    homes = np.where(one, 1, np.maximum(2, df.units))
+    own = df.credit.astype(int)
+    rest = homes - own
+    return pd.DataFrame({"rent": np.where(one, 0, rest), "own": own, "unsure": np.where(one, rest, 0)}, index=df.index)
+
+
+def tenure_cells(df: pd.DataFrame, levy: float, w: float, exemption: float) -> pd.DataFrame:
+    """Homes, bills today and under the plan, and homes paying at least $1 less, by housing
+    type and tenure. Each home carries its parcel's bill divided by the parcel's homes."""
+    t0, t1 = parcel_taxes(df, levy, 1.0, 0.0), parcel_taxes(df, levy, w, exemption)
+    k = df.type.notna()
+    homes = tenure_homes(df[k])
+    n = homes.sum(axis=1)
+    today, plan = t0[k] / n, t1[k] / n
+    out = []
+    for t in homes:
+        h = homes[t]
+        rows = pd.DataFrame({"homes": h, "today": h * today, "plan": h * plan, "less": h * (plan < today - 1)})
+        out.append(rows.groupby(df.type[k]).sum().assign(tenure=t))
+    return pd.concat(out).reset_index()
+
+
 @dataclass(frozen=True)
 class Agg:
     """A set of parcels: count, land total, and sorted improvements with suffix sums."""

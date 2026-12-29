@@ -87,6 +87,8 @@ export function always(ctx: Ctx, agg: Agg): '' | 'more' | 'less' {
 /** The median-value home and the headline classes each get a no-change line (except the lens itself). */
 function zeroLines(ctx: Ctx): Array<{ key: string; name: string; agg: Agg; color: string }> {
   const out = ctx.model.homes.n ? [{ key: 'typ', name: 'Median-value home', agg: ctx.model.typical, color: '--ink-2' }] : [];
+  const rent = ctx.lenses.find((l) => l.key === 'rent');
+  if (rent) out.push({ key: 'rent', name: 'Rental homes', agg: rent.agg, color: '--t-rent' });
   for (const g of ctx.groups) if (g.style.tile) out.push({ key: g.key, name: g.name, agg: g.agg, color: g.style.color });
   return out.filter((z) => z.key !== ctx.S.lens);
 }
@@ -110,7 +112,7 @@ function pointTip(ctx: Ctx, x: number, y: number, [d, e]: Pt, pre = '', hint = '
     const t0 = ctx.model.tax(lens.agg, 0, 0), t1 = ctx.model.tax(lens.agg, d, e);
     rows.push([`${pct(t1 / t0 - 1, 1)} (${dusd(t1 - t0) || '$0'})`, `${lens.name}, ${usd(t1)} a year`]);
   } else if (lens) rows.push([pct(ctx.model.change(lens.agg, d, e), 1), lens.name]);
-  for (const k of ['typ', 'apt', 'com']) {
+  for (const k of ['typ', 'ownmid', 'rent', 'apt', 'com']) {
     const l = ctx.lenses.find((x) => x.key === k);
     if (l && k !== ctx.S.lens) rows.push([pct(ctx.model.change(l.agg, d, e), 1), l.name.replace(/^All /, '')]);
   }

@@ -1,6 +1,7 @@
 // Headline tiles, the levy shift table and the method notes.
 import type { Agg } from '../model/agg';
 import { PROP, type Ctx } from '../state';
+import { MEDIAN_BAND } from '../data/census';
 import { $, el, key, table, type Cell } from './dom';
 import { count, dusd, k$, musd, pct, share, usd, word } from './format';
 
@@ -29,6 +30,15 @@ export function drawTiles(ctx: Ctx): void {
   if (model.homes.n) {
     const t = model.typical, t0 = model.tax(t, 0, 0) / t.n, t1 = model.tax(t, d, e) / t.n;
     tiles.push(['Median-value home', pct(t1 / t0 - 1), `${usd(t0)} → ${usd(t1)} a year`]);
+  }
+  if (ctx.tenure) {
+    const c = ctx.tenure.all(d, e).rent;
+    tiles.push(['Rental homes', pct(c.plan / c.today - 1), `${usd(c.today / c.homes)} → ${usd(c.plan / c.homes)} a year per home`]);
+  }
+  for (const l of ctx.lenses) {
+    if (!l.homes) continue;
+    const t0 = model.tax(l.agg, 0, 0) / l.homes, t1 = model.tax(l.agg, d, e) / l.homes;
+    tiles.push([l.name, pct(t1 / t0 - 1), `${usd(t0)} → ${usd(t1)} a year per home`]);
   }
   for (const g of ctx.groups) {
     if (!g.style.tile) continue;
@@ -76,8 +86,16 @@ export function drawMethod(ctx: Ctx): void {
     'Classes come from the use_group column of the parcel table, which buckets assessor use codes. Commercial includes mixed-use buildings and manufacturing. Vacant & other includes parking lots, sites with no assessed building, farmland, and condo garage or storage units.',
     'Pick "A specific property" in Grid shows to shade the grid for one parcel\'s bill. A parcel is one tax bill, so a condo unit is its own property with its own exemption, and a building split across parcels is several. The bill is modeled the same way as every other: its land and building at the plan\'s rates, against today\'s one rate. A vacant lot has no building to discount or exempt, so it pays more under every plan; a condo unit with little land can pay less under every plan. Such a property has no no-change line on the grid.',
     'The map colors each property by the change in its modeled bill. Condo buildings are drawn as one shape, so they show the change for all their units together.',
-    'Tax per sq ft of lot divides a property\'s modeled bill by its lot area: the largest lot_size among the parcels on the site, as in the fact_sites table. Condo units report no lot of their own, so a condo building\'s units share its lot. Area plans and alder districts divide their total bill by the total lot area of their sites. The color scale steps through quantiles of today\'s and land-only values, and stays the same for every phase.',
+    'Tax per sq ft of lot divides a property\'s modeled bill by its lot area: the largest lot_size among the parcels on the site, as in the fact_sites table. Condo units report no lot of their own, so a condo building\'s units share its lot. Areas shown zoomed out divide their total bill by the total lot area of their sites. The color scale steps through quantiles of today\'s and land-only values, and stays the same for every phase.',
     `The levy counts only parcels matched to the ${y} tax roll, because unmatched parcels can carry a stale bill (a split parcel repeats its parent's). A few roll parcels have no assessor record and are left out.`,
+    'Census tracts and block groups are 2020 boundaries. The income and renter share in their tooltips are American Community Survey 5-year estimates for the whole area, with 90% margins of error; they describe everyone living there, not any one property. Block group margins are often wide, so prefer tracts for comparisons. Tax figures cover only the parcels inside the city.',
+    ...(ctx.tenure ? [
+      'Renters and homeowners are told apart by Wisconsin\'s lottery credit, which only an owner\'s primary residence can claim. It isn\'t published as a field; it is worked out from the gap between gross and net tax on each bill, which splits cleanly into bills with it and without it. It finds about 82% of the owner households the census counts, so owner homes are an undercount: some owners never claim it. This page uses it only in totals and never shows it for an address.',
+      'Each home carries an equal share of its building\'s bill. A building of two or more homes with the credit counts as one owner home, and its other homes as rentals. Homes in mixed-use buildings, which are classed as commercial, are left out.',
+      ...(ctx.medians ? [`Median-income homeowners and renters are picked by area, since no household's income is known. They are the single-family and condo homes with the credit in census tracts where owners' median income is within ${Math.round(MEDIAN_BAND * 100)}% of the city's (${usd(ctx.medians.owner)}), and the rental homes in tracts where renters' median income is that close to the city's (${usd(ctx.medians.renter)}).`,
+      'Figures by householder age and race are estimates. Each group gets the average change for owner or rental homes in the block groups where it lives, weighted by how many of its households live there. That assumes the group is spread evenly over the block group\'s homes, so real differences between groups are probably larger than shown.'] : []),
+      'The groups under "By area demographics" describe areas, not the people in a given home. Students lower incomes and raise poverty near the university.',
+    ] : []),
     'This is a snapshot. It assumes values, buildings and behavior stay the same. Home value is only a rough stand-in for income or wealth.',
     'Wisconsin\'s constitution requires uniform property taxation, so a split rate would likely need a change in state law or the constitution. This page explores design, not legal authority.',
     `Source: Strong Towns Madison lakehouse (${ctx.place} assessor and tax roll), the fact_parcels table for ${y}.`,

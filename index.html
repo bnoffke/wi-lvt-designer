@@ -34,7 +34,25 @@
 
   <div class="status card" id="status" role="status" aria-live="polite"></div>
 
-  <div id="app" hidden>
+  <div id="app" class="with-toc" hidden>
+  <nav id="toc" class="toc" aria-label="On this page">
+    <span class="toc-h" aria-hidden="true">Your path</span>
+    <button type="button" data-to="h-matrix">Ratio and exemption</button>
+    <button type="button" data-to="h-phase">Phase summary</button>
+    <button type="button" data-to="h-map">Map</button>
+    <span class="toc-h" aria-hidden="true">Impact</span>
+    <button type="button" data-to="h-lines">Phase by phase</button>
+    <button type="button" data-to="h-added">Adding homes</button>
+    <button type="button" data-to="h-shift">By property class</button>
+    <button type="button" data-to="h-quint">By home value</button>
+    <button type="button" data-to="h-tenure">Renters and homeowners</button>
+    <button type="button" data-to="h-t-type" class="in">By housing type</button>
+    <button type="button" data-to="h-t-hood" class="in">By area demographics</button>
+    <button type="button" data-to="h-t-people" class="in">By householder</button>
+    <span class="toc-h" aria-hidden="true">About</span>
+    <button type="button" data-to="h-method">Method and limits</button>
+  </nav>
+  <div id="sections">
   <section class="controls card" aria-label="Plan controls">
     <div class="ctl"><label class="ctl-label" for="lens">Grid shows</label><select id="lens"></select></div>
     <div class="ctl" id="prop-ctl" hidden><label class="ctl-label" for="prop-q">Property</label><div class="search" id="prop-search"></div></div>
@@ -78,7 +96,7 @@
       <div class="map-tools">
         <div class="search" id="search"></div>
         <div class="seg" id="overlay" role="group" aria-label="Zoomed out, show">
-          <button type="button" data-o="area_plans">Area plans</button><button type="button" data-o="alder_districts">Alder districts</button><button type="button" data-o="parcels">Parcels</button>
+          <button type="button" data-o="area_plans">Area plans</button><button type="button" data-o="alder_districts">Alder districts</button><button type="button" data-o="tracts">Tracts</button><button type="button" data-o="block_groups">Block groups</button><button type="button" data-o="parcels">Parcels</button>
         </div>
         <div class="seg" id="unit" role="group" aria-label="Map shows">
           <button type="button" data-unit="pct">% change</button><button type="button" data-unit="usd">$ change</button><button type="button" data-unit="lot">Tax / sq ft of lot</button>
@@ -133,10 +151,48 @@
     <div class="scroll" id="quint-table"></div>
   </section>
 
+  <section class="card" aria-labelledby="h-tenure" id="tenure">
+    <h2 id="h-tenure">Renters and homeowners</h2>
+    <p class="sub">Counts homes, not tax bills: each home carries its share of its building's tax. Landlords pay the bill on a rental, so a lower tax may not reach the tenant.</p>
+    <p class="empty" id="tenure-missing" hidden>The published parcel data doesn't have housing type and the owner credit yet, so this section can't be shown.</p>
+    <div id="tenure-body">
+      <div class="tiles" id="tenure-tiles"></div>
+      <div class="legend-row" id="tenure-legend"></div>
+      <h3 id="h-t-type">By housing type</h3>
+      <p class="sub">Change in average tax per home, by the number of homes on the property. A complex of several small buildings counts all its homes together.</p>
+      <div id="tenure-type" class="plot"></div>
+      <details><summary>Table</summary><div class="scroll" id="tenure-type-table"></div></details>
+      <details id="tenure-check-part" hidden><summary>Check against the census</summary>
+        <p class="sub">Census counts are households in 2020–2024, by the size of the building they live in, so condo owners fall under their building's size. This page counts every home on the property, including empty ones, so a complex of small buildings is in a larger group here than in the census.</p>
+        <div class="scroll" id="tenure-check"></div>
+      </details>
+      <h3 id="h-t-hood">By area demographics</h3>
+      <p class="sub">All the city's homes, split into five groups of about the same size by a census figure for the area they are in.</p>
+      <div class="map-tools t-tools">
+        <label>Group homes by <select id="t-measure"></select></label>
+        <label>Housing type <select id="t-type"></select></label>
+        <div class="seg" id="t-geo" role="group" aria-label="Census areas">
+          <button type="button" data-g="block_groups">Block groups</button><button type="button" data-g="tracts">Tracts</button>
+        </div>
+      </div>
+      <div id="tenure-hood" class="plot"></div>
+      <p class="read" id="tenure-hood-read"></p>
+      <details><summary>Table</summary><div class="scroll" id="tenure-hood-table"></div></details>
+      <div id="tenure-people-part" hidden>
+        <h3 id="h-t-people">By householder (estimate)</h3>
+        <p class="sub">What each group would see if its households had the average home of their tenure in their block group.</p>
+        <div id="tenure-people" class="plot"></div>
+        <p class="read" id="tenure-people-read"></p>
+        <details><summary>Table</summary><div class="scroll" id="tenure-people-table"></div></details>
+      </div>
+    </div>
+  </section>
+
   <details class="method card">
-    <summary><h2>How this works, and its limits</h2></summary>
+    <summary><h2 id="h-method">How this works, and its limits</h2></summary>
     <ul id="method"></ul>
   </details>
+  </div>
   </div>
 </main>
 <div id="tip" role="status" aria-live="polite" hidden></div>

@@ -1,15 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_PHASES, readHash, writeHash } from '../src/state';
+import { tractLabel } from '../src/config/overlays';
+import { DEFAULT_PATH, MAX_PHASES, readHash, writeHash } from '../src/state';
 
 const LENSES = ['typ', 'sf', 'apt'];
 
 describe('URL hash', () => {
-  it('starts at today with no phases', () => {
+  it('opens on the default path, at its last phase', () => {
     const S = readHash('', LENSES);
+    expect(S.path).toEqual([[0, 0], [0.5, 50000], [0.75, 150000]]);
+    expect(S.phase).toBe(2);
+    expect(S.lens).toBe('typ');
+    expect(writeHash(S)).toBe('#lens=typ&pts=50000.50000_75000.150000&ph=2');
+    S.path[1]![0] = 0.9; // editing the page's path must not change the default
+    expect(DEFAULT_PATH[1]).toEqual([0.5, 50000]);
+  });
+
+  it('keeps a cleared path cleared', () => {
+    const S = readHash('#lens=typ&pts=', LENSES);
     expect(S.path).toEqual([[0, 0]]);
     expect(S.phase).toBe(0);
-    expect(S.lens).toBe('typ');
-    expect(writeHash(S)).toBe('#lens=typ');
+    expect(writeHash(S)).toBe('#lens=typ&pts=');
   });
 
   it('round-trips phases, the selected phase, unit and site', () => {
@@ -21,12 +31,23 @@ describe('URL hash', () => {
     expect(writeHash(S)).toBe('#lens=apt&pts=20000.60000_50000.40000_100000.0&ph=2&u=usd&sel=abc%2F1');
   });
 
+  it('round-trips the area measure, housing type and census areas', () => {
+    const S = readHash('#lens=typ&pts=&tm=poc&th=2%20units&tg=tracts', LENSES);
+    expect([S.measure, S.htype, S.geo]).toEqual(['poc', '2 units', 'tracts']);
+    expect(writeHash(S)).toBe('#lens=typ&pts=&tm=poc&th=2%20units&tg=tracts');
+    const T = readHash('#lens=typ&pts=&tm=x&th=castle&tg=x', LENSES);
+    expect([T.measure, T.htype, T.geo]).toEqual(['income', '', 'block_groups']);
+    expect(writeHash(T)).toBe('#lens=typ&pts=');
+  });
+
   it('round-trips the map overlay, defaulting to area plans', () => {
     expect(readHash('#lens=typ', LENSES).overlay).toBe('area_plans');
     expect(readHash('#lens=typ&o=bogus', LENSES).overlay).toBe('area_plans');
-    const S = readHash('#lens=typ&o=alder_districts', LENSES);
-    expect(S.overlay).toBe('alder_districts');
-    expect(writeHash(S)).toBe('#lens=typ&o=alder_districts');
+    for (const o of ['alder_districts', 'tracts', 'block_groups', 'parcels']) {
+      const S = readHash(`#lens=typ&pts=&o=${o}`, LENSES);
+      expect(S.overlay).toBe(o);
+      expect(writeHash(S)).toBe(`#lens=typ&pts=&o=${o}`);
+    }
   });
 
   it('round-trips the property lens and its parcel id', () => {
@@ -37,9 +58,9 @@ describe('URL hash', () => {
   });
 
   it('writes the parcel id only while the property lens is shown', () => {
-    const S = readHash('#lens=prop&pid=0710', LENSES);
+    const S = readHash('#lens=prop&pid=0710&pts=', LENSES);
     S.lens = 'sf';
-    expect(writeHash(S)).toBe('#lens=sf');
+    expect(writeHash(S)).toBe('#lens=sf&pts=');
     expect(readHash('#lens=prop', LENSES).prop).toBeNull();
   });
 
@@ -63,5 +84,12 @@ describe('URL hash', () => {
     const S = readHash('#h=5&path=cushioned&lens=typ&y=2&pts=10000.0_20000.50000_30000.0_40000.0', LENSES);
     expect(S.path.length).toBe(6);
     expect(S.path[5]).toEqual([1, 0]);
+  });
+});
+
+describe('tract labels', () => {
+  it('reads the tract number out of a GEOID', () => {
+    expect(tractLabel('55025001404')).toBe('Tract 14.04');
+    expect(tractLabel('55025010600')).toBe('Tract 106');
   });
 });
