@@ -34,6 +34,9 @@
   --g-x2: #5f8f2f;
   --g-x3: #b5651d;
   --g-x4: #3f6f8f;
+  --t-rent: #7a5cc4;
+  --t-own: #b5651d;
+  --t-unsure: #a9afb6;
   --lvai-lo: #1f7fb8;
   --lvai-hi: #d9730d;
 
@@ -70,6 +73,9 @@
     --g-apt: #ef7d44;
     --g-com: #2bb89f;
     --g-other: #7c858f;
+    --t-rent: #9d82e0;
+    --t-own: #c97a35;
+    --t-unsure: #6b747d;
     --lvai-lo: #4aa3dc;
     --lvai-hi: #f08a2c;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 28px rgba(0, 0, 0, 0.35);
@@ -348,3 +354,12 @@ button:disabled { opacity: 0.45; cursor: default; }
 .multiples .m-sub { font-size: 12.5px; color: var(--ink-3); margin: 0; font-variant-numeric: tabular-nums; }
 .multiples .m-key { font-size: 12.5px; margin: 2px 0 0; font-variant-numeric: tabular-nums; }
 #lfilter { min-height: 36px; }
+
+/* ---- renters and homeowners ---------------------------------------------- */
+#tenure h3 { font-size: 16px; margin: 22px 0 2px; }
+#tenure .tiles { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); margin-top: 12px; }
+#tenure .tile .l { text-transform: none; letter-spacing: 0; font-size: 13px; }
+#tenure .tile .v { font-size: 22px; }
+.t-tools { margin-top: 8px; gap: 8px 16px; }
+.t-tools label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; color: var(--ink-3); }
+.t-tools select { max-width: 100%; }

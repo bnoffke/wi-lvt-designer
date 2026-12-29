@@ -1,6 +1,7 @@
 // Model inputs from the fact_parcels web asset: taxable parcels, their group,
 // site and area plan, and the levy. About 0.9 MB of column chunks on a cold
 // visit, then IndexedDB.
+import { HOUSING_TYPES, type TenureInput } from '../model/tenure';
 import { orderLabels } from '../config/groups';
 import { AREA_SET_KEYS, type AreaSet } from '../config/overlays';
 import { readColumns, remote, f64, strs } from './assets';
@@ -11,6 +12,7 @@ import { toLngLat } from './proj';
 export const PARCEL_COLUMNS = [
   'parcel_year', 'site_parcel_id', 'use_group', 'current_land_value', 'current_improvement_value',
   'net_taxes', 'in_tax_roll', 'area_plan_name', 'alder_district_name', 'block_group_geoid', 'lot_size',
+  'housing_type', 'has_lottery_credit', 'total_dwelling_units',
 ];
 
 export interface ParcelData {
@@ -33,11 +35,13 @@ export interface ParcelData {
   siteLot: Float64Array;
   /** Per area set: area names (GEOIDs for census areas) and each parcel's index into them, -1 for none. */
   areas: Record<AreaSet, { names: string[]; of: Int32Array }>;
+  /** Homes and the owner credit per taxed parcel; null until the asset publishes them. */
+  tenure: TenureInput | null;
   /** Each taxed parcel's row in the asset, which joins it to the address index. */
   row: Int32Array;
 }
 
-const CACHE_VERSION = 'v5';
+const CACHE_VERSION = 'v6';
 
 export async function loadParcels(m: Manifest): Promise<ParcelData> {
   const a = asset(m, 'fact_parcels');
@@ -73,6 +77,7 @@ export function parcelsFromColumns(n: number, col: (name: string) => ArrayLike<u
   };
   const years = f64(col('parcel_year'), n);
   const lot = f64(col('lot_size'), n);
+  const credit = col('has_lottery_credit'), types = col('housing_type'), units = f64(col('total_dwelling_units'), n);
 
   let levy = 0;
   const keep: number[] = [];
@@ -93,6 +98,11 @@ export function parcelsFromColumns(n: number, col: (name: string) => ArrayLike<u
     impr: new Float64Array(keep.length),
     siteIds: [], site: new Int32Array(keep.length), siteLot: new Float64Array(0),
     areas: Object.fromEntries(AREA_SET_KEYS.map((k) => [k, indexNames(keep, areaOf[k])])) as ParcelData['areas'],
+    tenure: credit && types ? {
+      credit: Int8Array.from(keep, (i) => (credit[i] === true ? 1 : credit[i] === false ? 0 : -1)),
+      type: Int8Array.from(keep, (i) => HOUSING_TYPES.indexOf(types[i] as (typeof HOUSING_TYPES)[number])),
+      units: Float64Array.from(keep, (i) => units[i]!),
+    } : null,
     row: Int32Array.from(keep),
   };
   keep.forEach((i, k) => {

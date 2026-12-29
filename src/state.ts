@@ -1,9 +1,11 @@
 // Page state, the shared context renderers receive, and the URL hash codec.
 import type { GroupStyle } from './config/groups';
 import { readOverlay, type Overlay } from './config/overlays';
+import { MEASURES, type Geo } from './data/census';
 import type { ParcelData } from './data/lvt';
 import type { Property } from './data/property';
 import type { Agg } from './model/agg';
+import { HOUSING_TYPES, type TenureModel } from './model/tenure';
 import { E_MAX, type Model, type Path } from './model/model';
 
 export type Unit = 'pct' | 'usd' | 'lot';
@@ -25,6 +27,10 @@ export interface State {
   overlay: Overlay;
   /** Selected site on the map. */
   sel: string | null;
+  /** Renters and homeowners: what ranks neighborhoods, the housing type kept ('' for all) and the census areas. */
+  measure: string;
+  htype: string;
+  geo: Geo;
 }
 
 export interface Group {
@@ -45,6 +51,8 @@ export interface Lens {
 
 export interface Ctx {
   model: Model;
+  /** Homes by tenure; null when the data has no owner credit yet. */
+  tenure: TenureModel | null;
   data: ParcelData;
   place: string;
   groups: Group[];
@@ -96,11 +104,15 @@ export function readHash(hash: string, lensKeys: string[]): State {
     // Links from the year-based page left out their fixed land-only end.
     if (q.has('h') && pts.length) path.push([1, 0]);
   }
+  const tm = q.get('tm') ?? '', th = q.get('th') ?? '';
   const ph = parseInt(q.get('ph') ?? '', 10);
   return {
     lens, prop: q.get('pid') || null, path, phase: Number.isFinite(ph) ? Math.min(Math.max(ph, 0), path.length - 1) : path.length - 1,
     unit: q.get('u') === 'usd' || q.get('u') === 'lot' ? (q.get('u') as Unit) : 'pct',
     overlay: readOverlay(q.get('o')), sel: q.get('sel') || null,
+    measure: MEASURES.some((x) => x.key === tm) ? tm : MEASURES[0]!.key,
+    htype: (HOUSING_TYPES as readonly string[]).includes(th) ? th : '',
+    geo: q.get('tg') === 'tracts' ? 'tracts' : 'block_groups',
   };
 }
 
@@ -114,5 +126,8 @@ export function writeHash(S: State): string {
   if (S.unit !== 'pct') q.push(`u=${S.unit}`);
   if (S.overlay !== 'area_plans') q.push(`o=${S.overlay}`);
   if (S.sel) q.push(`sel=${encodeURIComponent(S.sel)}`);
+  if (S.measure !== MEASURES[0]!.key) q.push(`tm=${S.measure}`);
+  if (S.htype) q.push(`th=${encodeURIComponent(S.htype)}`);
+  if (S.geo !== 'block_groups') q.push(`tg=${S.geo}`);
   return '#' + q.join('&');
 }

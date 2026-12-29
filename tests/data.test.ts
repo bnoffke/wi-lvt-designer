@@ -6,11 +6,18 @@ import { orderLabels, styleFor } from '../src/config/groups';
 import { readColumns } from '../src/data/assets';
 import { PARCEL_COLUMNS, parcelsFromColumns } from '../src/data/lvt';
 import { Model } from '../src/model/model';
+import { TenureModel } from '../src/model/tenure';
 
 const path = new URL('../public/dev-assets/fact_parcels.parquet', import.meta.url).pathname;
 const file = await asyncBufferFromFile(path).catch(() => null);
 
 describe.skipIf(!file)('fact_parcels web asset', () => {
+  it('loads without the tenure columns', async () => {
+    const c = await readColumns(file!, PARCEL_COLUMNS);
+    const gone = new Set(['housing_type', 'has_lottery_credit', 'total_dwelling_units']);
+    expect(parcelsFromColumns(c.n, (k) => (gone.has(k) ? undefined : c.col(k))).tenure).toBeNull();
+  });
+
   it('loads taxable parcels and the 2026 levy', async () => {
     const c = await readColumns(file!, PARCEL_COLUMNS);
     const d = parcelsFromColumns(c.n, c.col);
@@ -29,5 +36,12 @@ describe.skipIf(!file)('fact_parcels web asset', () => {
     const condo = d.labels.indexOf('Condo');
     const condoSite = d.site[d.group.indexOf(condo)]!;
     expect(d.siteLot[condoSite]).toBeGreaterThan(0);
+    // Homes by tenure, once the asset publishes housing type and the credit.
+    if (!d.tenure) return;
+    const t = new TenureModel(m, d.land, d.impr, d.tenure).all(0.75, 150_000);
+    expect(t.own.homes).toBe(48_009);
+    expect(t.rent.homes).toBe(71_075);
+    expect(t.rent.plan / t.rent.today - 1).toBeCloseTo(-0.122, 3);
+    expect(t.own.plan / t.own.today - 1).toBeCloseTo(0.0594, 3);
   });
 });

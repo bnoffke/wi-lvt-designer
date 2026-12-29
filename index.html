@@ -133,6 +133,31 @@
     <div class="scroll" id="quint-table"></div>
   </section>
 
+  <section class="card" aria-labelledby="h-tenure" id="tenure">
+    <h2 id="h-tenure">Renters and homeowners</h2>
+    <p class="sub">Counts homes, not tax bills: each home carries its share of its building's tax. Landlords pay the bill on a rental, so a lower tax may not reach the tenant.</p>
+    <p class="empty" id="tenure-missing" hidden>The published parcel data doesn't have housing type and the owner credit yet, so this section can't be shown.</p>
+    <div id="tenure-body">
+      <div class="tiles" id="tenure-tiles"></div>
+      <div class="legend-row" id="tenure-legend"></div>
+      <h3>By housing type</h3>
+      <p class="sub">Change in average tax per home.</p>
+      <div id="tenure-type" class="plot"></div>
+      <details><summary>Table</summary><div class="scroll" id="tenure-type-table"></div></details>
+      <h3>By neighborhood</h3>
+      <div class="map-tools t-tools">
+        <label>Rank neighborhoods by <select id="t-measure"></select></label>
+        <label>Homes <select id="t-type"></select></label>
+        <div class="seg" id="t-geo" role="group" aria-label="Census areas">
+          <button type="button" data-g="block_groups">Block groups</button><button type="button" data-g="tracts">Tracts</button>
+        </div>
+      </div>
+      <div id="tenure-hood" class="plot"></div>
+      <p class="read" id="tenure-hood-read"></p>
+      <details><summary>Table</summary><div class="scroll" id="tenure-hood-table"></div></details>
+    </div>
+  </section>
+
   <details class="method card">
     <summary><h2>How this works, and its limits</h2></summary>
     <ul id="method"></ul>

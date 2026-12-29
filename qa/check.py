@@ -120,6 +120,27 @@ def main() -> None:
         report["picked"] = page.locator("#picked .head").inner_text()
         print("picked", report["picked"])
 
+        # Every overlay, then the renters and homeowners controls.
+        for o in page.evaluate("[...document.querySelectorAll('#overlay button')].map(b => b.dataset.o ?? b.dataset.overlay)"):
+            page.locator(f'#overlay button[data-o="{o}"], #overlay button[data-overlay="{o}"]').click()
+            page.evaluate(IDLE_JS, 20000)
+            if page.evaluate("window.__lvt.ctx.S.overlay") != o:
+                report["failures"].append(f"overlay {o} did not switch")
+        if page.evaluate("!!window.__lvt.ctx.tenure"):
+            hood = "document.querySelectorAll('#tenure-hood svg path').length"
+            page.wait_for_function(hood, timeout=20000)
+            for sel in ("#t-measure", "#t-type"):
+                for v in page.evaluate("(s) => [...document.querySelector(s).options].map(o => o.value)", sel):
+                    page.select_option(sel, v)
+                    if not page.evaluate(hood):
+                        report["failures"].append(f"no neighborhood bars for {sel} = {v}")
+            page.select_option("#t-type", "")
+            page.click('#t-geo button[data-g="tracts"]')
+            page.wait_for_function(hood, timeout=20000)
+            page.locator("#tenure").screenshot(path=str(OUT / "tenure.png"))
+        else:
+            print("no tenure columns in this data; section not checked")
+
         page.set_viewport_size({"width": 390, "height": 844})
         page.wait_for_timeout(800)
         page.screenshot(path=str(OUT / "mobile-full.png"), full_page=True)

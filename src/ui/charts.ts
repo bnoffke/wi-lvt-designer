@@ -14,6 +14,8 @@ function series(ctx: Ctx): Series[] {
   const sp = shownProperty(ctx);
   if (sp) out.push({ name: 'This property', agg: sp.agg, color: '--ink', width: 3 });
   if (ctx.model.homes.n) out.push({ name: 'Median-value home', agg: ctx.model.typical, color: sp ? '--ink-3' : '--ink' });
+  const rent = ctx.lenses.find((l) => l.key === 'rent');
+  if (rent) out.push({ name: 'Rental homes', agg: rent.agg, color: '--t-rent' });
   for (const g of ctx.groups) if (g.style.line) out.push({ name: g.name, agg: g.agg, color: g.style.color });
   return out;
 }
@@ -90,7 +92,7 @@ export function drawLines(ctx: Ctx): void {
   const at = small && n ? [el('span', { class: 'at' }, `${phaseName(S.phase)}:`)] : [];
   $('lines-legend').replaceChildren(...at, ...SERIES.map((x, i) => el('span', {}, key(`var(${x.color})`, true),
     (x.name === 'This property' && sp && !small ? `This property (${sp.p.addr})` : x.name) + (at.length ? ` ${pct(vals[i]![S.phase]!) || '0%'}` : ''))));
-  const cols: Array<[string, Agg]> = [...(sp ? [['This property', sp.agg] as [string, Agg]] : []), ...(model.homes.n ? [['Median-value home', model.typical] as [string, Agg]] : []), ...ctx.groups.map((g) => [g.name, g.agg] as [string, Agg])];
+  const cols: Array<[string, Agg]> = [...(sp ? [['This property', sp.agg] as [string, Agg]] : []), ...(model.homes.n ? [['Median-value home', model.typical] as [string, Agg]] : []), ...ctx.lenses.filter((l) => l.key === 'rent').map((l) => ['Rental homes', l.agg] as [string, Agg]), ...ctx.groups.map((g) => [g.name, g.agg] as [string, Agg])];
   table('lines-table', ['Phase', 'Ratio', 'Exemption', ...cols.map((c) => c[0])],
     S.path.map(([d, e], i) => [i ? String(i) : 'Today', ratioText(d), exText(e), ...cols.map((c) => pct(model.change(c[1], d, e), 1))]),
     { cls: (i) => (i === S.phase ? 'sel' : '') });

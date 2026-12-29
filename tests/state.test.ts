@@ -31,6 +31,15 @@ describe('URL hash', () => {
     expect(writeHash(S)).toBe('#lens=apt&pts=20000.60000_50000.40000_100000.0&ph=2&u=usd&sel=abc%2F1');
   });
 
+  it('round-trips the neighborhood measure, housing type and census areas', () => {
+    const S = readHash('#lens=typ&pts=&tm=poc&th=2%20units&tg=tracts', LENSES);
+    expect([S.measure, S.htype, S.geo]).toEqual(['poc', '2 units', 'tracts']);
+    expect(writeHash(S)).toBe('#lens=typ&pts=&tm=poc&th=2%20units&tg=tracts');
+    const T = readHash('#lens=typ&pts=&tm=x&th=castle&tg=x', LENSES);
+    expect([T.measure, T.htype, T.geo]).toEqual(['income', '', 'block_groups']);
+    expect(writeHash(T)).toBe('#lens=typ&pts=');
+  });
+
   it('round-trips the map overlay, defaulting to area plans', () => {
     expect(readHash('#lens=typ', LENSES).overlay).toBe('area_plans');
     expect(readHash('#lens=typ&o=bogus', LENSES).overlay).toBe('area_plans');

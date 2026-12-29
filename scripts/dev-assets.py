@@ -9,10 +9,18 @@ points at the local files. Nothing is written to GCS.
     uv run python -I scripts/dev-assets.py
     npm run dev   ->  http://127.0.0.1:5174/?manifest=/dev-assets/manifest.json
 
+To try model changes before they are published, pass the directory a local dbt
+build exported to (its tiles_export_dir var). Models with a file there come from
+it; the rest come from the catalog.
+
+    uv run python -I scripts/dev-assets.py path/to/export
+
 Reading the catalog bills some GCS egress (~25 MB).
 """
 
 import json
+import shutil
+import sys
 import urllib.request
 from pathlib import Path
 
@@ -35,6 +43,9 @@ MODELS = {
 
 
 def main() -> None:
+    local = Path(sys.argv[1]) if len(sys.argv) > 1 else None
+    if local and not local.is_dir():
+        sys.exit(f"{local} is not a directory")
     OUT.mkdir(parents=True, exist_ok=True)
     con = duckdb.connect()
     con.execute("set enable_progress_bar = false")
@@ -46,22 +57,26 @@ def main() -> None:
     manifest["assets"] = {}
     for table, year_col in MODELS.items():
         schema, model = table.split(".")
-        cols = con.execute(
-            "select column_name, data_type from information_schema.columns "
-            "where table_catalog = 'stmsn' and table_schema = ? and table_name = ? order by ordinal_position",
-            [schema, model],
-        ).fetchall()
-        keep = [f't."{c}"' for c, d in cols if not d.upper().startswith("GEOMETRY")]
         out = OUT / f"{model}.parquet"
-        con.execute(f"""copy (
-            select {', '.join(keep)} from stmsn.{table} t
-            where t.{year_col} = (select max({year_col}) from stmsn.{table})
-        ) to '{out}' (format parquet, compression zstd, row_group_size 1000000,
-                      kv_metadata {{year_column: '{year_col}'}})""")
+        src = local / out.name if local else None
+        if src and src.exists():
+            shutil.copyfile(src, out)
+        else:
+            cols = con.execute(
+                "select column_name, data_type from information_schema.columns "
+                "where table_catalog = 'stmsn' and table_schema = ? and table_name = ? order by ordinal_position",
+                [schema, model],
+            ).fetchall()
+            keep = [f't."{c}"' for c, d in cols if not d.upper().startswith("GEOMETRY")]
+            con.execute(f"""copy (
+                select {', '.join(keep)} from stmsn.{table} t
+                where t.{year_col} = (select max({year_col}) from stmsn.{table})
+            ) to '{out}' (format parquet, compression zstd, row_group_size 1000000,
+                          kv_metadata {{year_column: '{year_col}'}})""")
         year = con.execute(f"select max({year_col}) from '{out}'").fetchone()[0]
         size = out.stat().st_size
         manifest["assets"][model] = {"url": f"/dev-assets/{model}.parquet", "year": year, "bytes": size, "built_at": "dev"}
-        print(f"{model}: {size / 1e6:.2f} MB, year {year}, {len(keep)} columns")
+        print(f"{model}: {size / 1e6:.2f} MB, year {year}{', local export' if src and src.exists() else ''}")
     (OUT / "manifest.json").write_text(json.dumps(manifest, indent=2))
 
 

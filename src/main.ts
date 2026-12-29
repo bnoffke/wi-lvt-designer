@@ -6,6 +6,7 @@ import { loadAddresses, loadParcels, type ParcelData } from './data/lvt';
 import { findProperty, propertyAt, type Property } from './data/property';
 import { fetchManifest } from './data/manifest';
 import { E_MAX, Model } from './model/model';
+import { TenureModel } from './model/tenure';
 import { clampPt, MAX_PHASES, phaseName, PROP, readHash, writeHash, type Ctx, type Group, type Lens, type State } from './state';
 import { drawAdded } from './ui/added';
 import { drawLines, drawPays, drawQuint } from './ui/charts';
@@ -13,6 +14,7 @@ import { $, $input, el } from './ui/dom';
 import { usd } from './ui/format';
 import { mountMapCard, mountSearch, perf, type MapCard } from './ui/mapcard';
 import { bindDrag, drawMatrix, isDragging, matrixTable, resetHeatmap, suggestNext } from './ui/matrix';
+import { drawTenure, mountTenure } from './ui/tenure';
 import { drawMethod, drawShift, drawTiles } from './ui/sections';
 import { hideTip } from './ui/tip';
 
@@ -32,12 +34,14 @@ function buildContext(data: ParcelData): Omit<Ctx, 'S' | 'lens' | 'prop' | 'upda
     groups: styles.map((s, i) => ({ key: s.key, label: labels[i]!, home: s.home })),
     group: data.group, land: data.land, impr: data.impr,
   });
+  const tenure = data.tenure ? new TenureModel(model, data.land, data.impr, data.tenure) : null;
   const groups: Group[] = styles.map((style, i) => ({ key: style.key, label: labels[i]!, name: style.name, style, agg: model.group(style.key)! }));
   const lenses: Lens[] = [
     ...(model.homes.n ? [{ key: 'typ', name: 'Median-value home', agg: model.typical }] : []),
+    ...(tenure ? [{ key: 'rent', name: 'Rental homes, 2+ units', agg: tenure.agg('rent') }] : []),
     ...groups.map((g) => ({ key: g.key, name: g.key === 'other' ? g.name : `All ${g.name.replace(/^./, (c) => c.toLowerCase())}`, agg: g.agg })),
   ];
-  return { model, data, place: PLACE, groups, group: (k) => groups.find((g) => g.key === k), lenses };
+  return { model, tenure, data, place: PLACE, groups, group: (k) => groups.find((g) => g.key === k), lenses };
 }
 
 async function boot() {
@@ -232,7 +236,7 @@ async function boot() {
       : `Your path has ${n} phase${n > 1 ? 's' : ''}. Double-click the grid to add phase ${n + 1}. The link in the address bar saves this path.`;
     drawMatrix(ctx); drawEditor(); matrixTable(ctx); drawTiles(ctx);
     map?.update();
-    drawLines(ctx); drawPays(ctx); drawAdded(ctx); drawShift(ctx); drawQuint(ctx);
+    drawLines(ctx); drawPays(ctx); drawAdded(ctx); drawShift(ctx); drawQuint(ctx); drawTenure(ctx);
     if (!isDragging()) saveHash();
   }
 
@@ -241,6 +245,7 @@ async function boot() {
   setStatus('');
   $('app').hidden = false;
   drawMethod(ctx);
+  mountTenure(ctx, manifest);
   update();
   performance.mark('page:painted');
   map = mountMapCard(ctx, manifest, saveHash, useProperty);

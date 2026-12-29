@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 
 from wi_lvt_designer import data
-from wi_lvt_designer.model import E_MAX, Agg, Model, parcel_taxes
+from wi_lvt_designer.model import E_MAX, Agg, Model, parcel_taxes, tenure_cells, tenure_homes
 
 POINTS = [(1, 0), (1, 50_000), (0.5, 100_000), (0.25, 152_500), (0.1, 250_000), (0, 0), (0, 300_000)]
 
@@ -57,6 +57,22 @@ def test_presets_start_today_and_end_land_only(model):
     for name, path in model.presets().items():
         assert path[0] == (0.0, 0.0) and path[-1] == (1.0, 0.0), name
         assert all(0 <= d <= 1 and 0 <= e <= E_MAX for d, e in path)
+
+
+def test_homes_by_tenure():
+    df = pd.DataFrame({
+        "type": ["Single-family", "Condo", "2 units", "2 units", "50+ units", None],
+        "units": [1, 0, 2, 2, 60, 5], "credit": [True, False, True, False, False, False],
+        "land": 100_000.0, "impr": 200_000.0,
+    })
+    h = tenure_homes(df[df.type.notna()])
+    assert h.own.tolist() == [1, 0, 1, 0, 0]
+    assert h.rent.tolist() == [0, 0, 1, 2, 60]
+    assert h.unsure.tolist() == [0, 1, 0, 0, 0]
+    # Homes carry the whole bill of every housing parcel, and nothing else.
+    cells = tenure_cells(df, 6_000, 0.25, 150_000)
+    assert cells.plan.sum() == pytest.approx(5_000)
+    assert cells.homes.sum() == 66
 
 
 def test_real_data_if_available():

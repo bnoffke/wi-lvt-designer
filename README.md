@@ -78,6 +78,24 @@ The columns the model needs live on `fact_parcels` itself:
 - `in_tax_roll`: the parcel matched the year's tax roll. The levy is `sum(net_taxes)` over these
   parcels, because unmatched parcels can repeat a stale parent bill.
 - `lot_size`: for the tax per sq ft of lot map. A site's lot is the largest value among its parcels.
+- `housing_type`, `total_dwelling_units`, `has_lottery_credit`: for renters and homeowners. The page
+  works without them and says that section can't be shown.
+
+### Renters and homeowners
+
+The assessor data doesn't say who owns the home they live in. stmsn_dbt works it out from Wisconsin's
+lottery credit, which only an owner's primary residence can claim: gross tax minus net tax, less the
+school levy credit, splits cleanly into bills with it and without it.
+
+- **Homes, not bills.** Each home carries its parcel's bill ÷ the parcel's homes. A parcel with the
+  credit is one owner home; other homes in buildings of two or more are rentals; a house or condo
+  without it is "rented or unclaimed".
+- **Limits.** The credit finds about 82% of the owner households ACS counts. Homes in mixed-use
+  buildings are left out. Landlords pay the bill on a rental, so a cut may not reach the tenant.
+- **Totals only.** Nothing on the page shows tenure for an address.
+- **Neighborhood fifths** rank block groups or tracts by an ACS figure and hold about equal numbers of
+  homes. Groups under 30 homes are hidden.
+- **URL state.** `tm=<measure>&th=<housing type>&tg=tracts`.
 
 ## Develop
 
@@ -86,6 +104,7 @@ Node 26 (`.node-version`).
 ```sh
 npm install
 uv run python -I scripts/dev-assets.py   # local web assets in public/dev-assets/ (read-only, public catalog)
+                                          # add a directory of local dbt exports to use those instead
 npm run dev                               # http://127.0.0.1:5174/?manifest=/dev-assets/manifest.json
 npm test                                  # TS model vs the Python reference, and the real asset if present
 npm run build && npm run preview          # production build on :4174
@@ -94,8 +113,9 @@ npm run build && npm run preview          # production build on :4174
 ### Layout
 
 ```
-src/model/    Agg (exact B(E) from sorted improvements), Model (rates, changes), rollup to sites/areas
-src/data/     manifest, web-asset reader (hyparquet), parcel loader, IndexedDB cache, EPSG:8193 projection
+src/model/    Agg (exact B(E) from sorted improvements), Model (rates, changes), rollup to sites/areas,
+              TenureModel (homes by renter/owner)
+src/data/     manifest, web-asset reader (hyparquet), parcel loader, IndexedDB cache, EPSG:8193 projection, ACS figures by area
 src/map/      MapLibre map (lazy chunk), colors, basemap
 src/ui/       matrix (phase grid), charts, tiles/tables/method, map card (legend, search, selected property)
 src/state.ts  page state (phases) and URL hash
