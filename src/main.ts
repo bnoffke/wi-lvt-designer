@@ -273,8 +273,13 @@ async function boot() {
     if (S.lens !== PROP) clearProperty(false); // the URL already says what is selected
     update();
   });
-  let lastW = innerWidth;
-  addEventListener('resize', () => { if (innerWidth !== lastW) { lastW = innerWidth; update(); } });
+  // Charts are drawn to the width of the content; one drawn while it isn't laid out is redrawn once it is.
+  const sections = $('sections');
+  let lastW = sections.clientWidth;
+  new ResizeObserver(() => requestAnimationFrame(() => {
+    const w = sections.clientWidth;
+    if (w && w !== lastW) { lastW = w; update(); }
+  })).observe(sections);
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { resetHeatmap(); update(); });
 
   // For QA scripts (qa/*.py).

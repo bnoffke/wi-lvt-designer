@@ -100,8 +100,8 @@ school levy credit, splits cleanly into bills with it and without it.
   renters −10.0% to −13.6%.
 - **By householder** is an estimate: each block group's average for the tenure, weighted by the ACS
   households of that age or race living there.
-- **Neighborhood fifths** rank block groups or tracts by an ACS figure and hold about equal numbers of
-  homes. Groups under 30 homes are hidden.
+- **Area demographics** ranks block groups or tracts by an ACS figure, and splits the city's homes into
+  fifths. Groups under 30 homes are hidden.
 - **URL state.** `tm=<measure>&th=<housing type>&tg=tracts`.
 
 ## Develop

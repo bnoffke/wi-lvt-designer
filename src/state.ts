@@ -27,7 +27,7 @@ export interface State {
   overlay: Overlay;
   /** Selected site on the map. */
   sel: string | null;
-  /** Renters and homeowners: what ranks neighborhoods, the housing type kept ('' for all) and the census areas. */
+  /** Renters and homeowners: the census figure that groups homes, the housing type kept ('' for all) and the census areas. */
   measure: string;
   htype: string;
   geo: Geo;

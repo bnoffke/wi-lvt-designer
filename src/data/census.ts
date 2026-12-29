@@ -17,7 +17,7 @@ export interface Measure {
   high: string;
 }
 
-/** What neighborhoods can be ranked by. */
+/** What areas can be ranked by. */
 export const MEASURES: Measure[] = [
   { key: 'income', name: 'Median household income', col: 'acs_median_household_income', fmt: 'usd', low: 'Lowest income', high: 'Highest income' },
   { key: 'poc', name: 'People of color', col: 'acs_people_of_color_share', fmt: 'share', low: 'Lowest share', high: 'Highest share' },

@@ -31,7 +31,7 @@ describe('URL hash', () => {
     expect(writeHash(S)).toBe('#lens=apt&pts=20000.60000_50000.40000_100000.0&ph=2&u=usd&sel=abc%2F1');
   });
 
-  it('round-trips the neighborhood measure, housing type and census areas', () => {
+  it('round-trips the area measure, housing type and census areas', () => {
     const S = readHash('#lens=typ&pts=&tm=poc&th=2%20units&tg=tracts', LENSES);
     expect([S.measure, S.htype, S.geo]).toEqual(['poc', '2 units', 'tracts']);
     expect(writeHash(S)).toBe('#lens=typ&pts=&tm=poc&th=2%20units&tg=tracts');

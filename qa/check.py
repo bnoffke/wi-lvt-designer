@@ -60,6 +60,9 @@ def main() -> None:
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         page.on("console", lambda m: m.type in ("error", "warning") and print(f"  [console.{m.type}] {m.text[:300]}"))
         page.on("pageerror", lambda e: print(f"  [pageerror] {e}"))
+        # Drawing errors are bugs in the page; a failed download can be the network.
+        page.on("pageerror", lambda e: report["failures"].append(f"page error: {str(e)[:200]}"))
+        page.on("console", lambda m: m.type == "error" and "attribute" in m.text and report["failures"].append(m.text[:200]))
         page.goto(args.url)
         page.wait_for_function("window.__lvt && Number.isFinite(window.__lvt.perf.mapReadyMs)", timeout=120_000)
         marks = page.evaluate("""() => Object.fromEntries(performance.getEntriesByType('mark').map(m => [m.name, Math.round(m.startTime)]))""")
@@ -145,7 +148,7 @@ def main() -> None:
                 for v in page.evaluate("(s) => [...document.querySelector(s).options].map(o => o.value)", sel):
                     page.select_option(sel, v)
                     if not page.evaluate(hood):
-                        report["failures"].append(f"no neighborhood bars for {sel} = {v}")
+                        report["failures"].append(f"no area bars for {sel} = {v}")
             page.select_option("#t-type", "")
             page.click('#t-geo button[data-g="tracts"]')
             page.wait_for_function(hood, timeout=20000)

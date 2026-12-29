@@ -47,7 +47,7 @@
     <button type="button" data-to="h-quint">By home value</button>
     <button type="button" data-to="h-tenure">Renters and homeowners</button>
     <button type="button" data-to="h-t-type" class="in">By housing type</button>
-    <button type="button" data-to="h-t-hood" class="in">By neighborhood</button>
+    <button type="button" data-to="h-t-hood" class="in">By area demographics</button>
     <button type="button" data-to="h-t-people" class="in">By householder</button>
     <span class="toc-h" aria-hidden="true">About</span>
     <button type="button" data-to="h-method">Method and limits</button>
@@ -166,10 +166,11 @@
         <p class="sub">Census counts are households in 2020–2024, by the size of the building they live in, so condo owners fall under their building's size. This page counts every home on the property, including empty ones, so a complex of small buildings is in a larger group here than in the census.</p>
         <div class="scroll" id="tenure-check"></div>
       </details>
-      <h3 id="h-t-hood">By neighborhood</h3>
+      <h3 id="h-t-hood">By area demographics</h3>
+      <p class="sub">All the city's homes, split into five groups of about the same size by a census figure for the area they are in.</p>
       <div class="map-tools t-tools">
-        <label>Rank neighborhoods by <select id="t-measure"></select></label>
-        <label>Homes <select id="t-type"></select></label>
+        <label>Group homes by <select id="t-measure"></select></label>
+        <label>Housing type <select id="t-type"></select></label>
         <div class="seg" id="t-geo" role="group" aria-label="Census areas">
           <button type="button" data-g="block_groups">Block groups</button><button type="button" data-g="tracts">Tracts</button>
         </div>

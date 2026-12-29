@@ -1,5 +1,5 @@
 // "Renters and homeowners": who pays less, by tenure, housing type and
-// neighborhood, for the selected phase. Counts homes, not tax bills.
+// area demographics, for the selected phase. Counts homes, not tax bills.
 import { BUILDING_SIZES, HOUSEHOLDERS, householdsCol, loadCensus, MEASURES, unreliable, type CensusTable, type Geo } from '../data/census';
 import type { Manifest } from '../data/manifest';
 import { change, HOUSING_TYPES, TENURES, type Cell, type Cells, type Tenure } from '../model/tenure';
@@ -183,7 +183,7 @@ export function drawTenure(ctx: Ctx): void {
   $('tenure-people-part').hidden = $('tenure-check-part').hidden = !split;
   if (bg && split) { drawPeople(ctx, bg); drawCheck(ctx, bg); }
 
-  // ---- by neighborhood ----
+  // ---- by area demographics ----
   ($('t-measure') as HTMLSelectElement).value = S.measure;
   ($('t-type') as HTMLSelectElement).value = S.htype;
   document.querySelectorAll<HTMLButtonElement>('#t-geo button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.g === S.geo)));
@@ -205,7 +205,7 @@ export function drawTenure(ctx: Ctx): void {
   const cells = tenure.cells(d, e, 5, q, htype);
   const hoodRows: Row[] = cells.map((c, i) => ({ label: names5[i]!, sub: Number.isFinite(range[i]![0]) ? `${f(range[i]![0])} to ${f(range[i]![1])}` : '', cells: c }));
   if (today) host.replaceChildren(el('p', { class: 'empty' }, pick));
-  else bars(host, hoodRows, `Bars of change in tax per home by neighborhood ${ms.name.toLowerCase()} and tenure`);
+  else bars(host, hoodRows, `Bars of change in tax per home by area ${ms.name.toLowerCase()} and tenure`);
   rowsTable('tenure-hood-table', ms.name, hoodRows);
 
   // How far to trust the ranking: homes in areas with a wide margin or no figure.
@@ -217,7 +217,7 @@ export function drawTenure(ctx: Ctx): void {
     if (!Number.isFinite(value[i]!)) none += h;
     else if (r >= 0 && unreliable(est![r]!, moe?.[r] ?? NaN)) shaky += h;
   }
-  $('tenure-hood-read').textContent = `Each fifth holds about the same number of homes, ranked by the figure for their ${S.geo === 'tracts' ? 'census tract' : 'block group'}. `
+  $('tenure-hood-read').textContent = `Each group combines homes from ${S.geo === 'tracts' ? 'census tracts' : 'block groups'} across the city with similar figures. `
     + `${share(shaky / homes)} of ${S.htype ? 'these ' : ''}homes are in areas where that figure has a wide margin of error`
     + (none / homes >= 0.0005 ? `, and ${share(none / homes)} are left out because it isn't published` : '') + '.'
     + (S.geo === 'block_groups' && shaky / homes > 0.25 ? ' Tracts are larger and steadier.' : '');

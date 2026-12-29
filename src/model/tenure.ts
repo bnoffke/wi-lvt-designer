@@ -125,7 +125,7 @@ export class TenureModel {
   }
 
   /**
-   * Split homes into fifths by a value per parcel (its neighborhood's), lowest
+   * Split homes into fifths by a value per parcel (its census area's), lowest
    * first, so each holds about the same number of homes. Parcels that share a value
    * stay together. NaN values get -1.
    */
